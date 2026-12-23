@@ -50,7 +50,7 @@ final class Sandbox
     /** @var array<string, mixed> */
     private array $oldStripeClients = [];
 
-    /** @var list<string> */
+    /** @var array<int, string> */
     private array $openHttpRequests = [];
 
     private ?FakeStripeApi $stripe = null;

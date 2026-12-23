@@ -36,7 +36,7 @@ final class Lab
 
     private readonly Snapshot $start;
 
-    private ?Expected $expectedOfMainEvent = null;
+    private readonly Expected $expectedOfMainEvent;
 
     private ?Expected $expectedOfAllEvents = null;
 
@@ -64,6 +64,9 @@ final class Lab
         private readonly int $waitMilliseconds,
     ) {
         $this->start = $database->snapshot();
+
+        // Learning delivers events and resets the data, so it must not happen in the middle of a scenario.
+        $this->expectedOfMainEvent = $this->learn([$mainEvent]);
     }
 
     /**
@@ -179,9 +182,12 @@ final class Lab
 
     public function expectedOfMainEvent(): Expected
     {
-        return $this->expectedOfMainEvent ??= $this->learn([$this->mainEvent]);
+        return $this->expectedOfMainEvent;
     }
 
+    /**
+     * Ask for it before the first delivery of a scenario, because learning resets the data.
+     */
     public function expectedOfAllEvents(): Expected
     {
         return $this->expectedOfAllEvents ??= $this->learn(array_keys($this->events));
