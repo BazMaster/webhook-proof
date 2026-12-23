@@ -126,7 +126,7 @@ The command changes your database and then restores the rows, so it refuses to r
 
 During a check, jobs run at once, mail stays in memory, and requests made with the Stripe SDK or the Laravel HTTP client are blocked. This also applies to `given()`. Your signing secret is replaced with an invented one.
 
-A small test database is best: `php artisan webhook:proof stripe --env=testing`. Do not use the application or a queue worker on the same database during the check, because their changes would be undone. Ctrl+C and `exit()` in a handler are fine, but if the process is killed (`kill -9`), test rows stay in the database.
+A small test database is best: `php artisan webhook:proof stripe --env=testing`. Do not use the application or a queue worker on the same database during the check, because their changes would be undone. The rows are also restored after `exit()` in a handler, but if you stop the process (Ctrl+C or `kill`), test rows may stay in the database.
 
 ## Limitations
 
