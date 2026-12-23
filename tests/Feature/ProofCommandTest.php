@@ -50,7 +50,7 @@ final class ProofCommandTest extends TestCase
     public function test_the_worker_command_refuses_production_too(): void
     {
         $process = new Process(
-            [PHP_BINARY, dirname(__DIR__, 2).'/vendor/bin/testbench', 'webhook:proof-worker'],
+            [PHP_BINARY, dirname(__DIR__, 2).'/workbench/artisan', 'webhook:proof-worker'],
             dirname(__DIR__, 2),
             ['APP_ENV' => 'production'],
             "invalid\n",
