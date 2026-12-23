@@ -13,11 +13,11 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
 use Stripe\ApiRequestor;
 use Stripe\HttpClient\CurlClient;
-use Stripe\StripeClient;
 use Symfony\Component\Process\Process;
 use WebhookProof\Exceptions\CannotProve;
 use WebhookProof\Exceptions\UnsafeEnvironment;
 use WebhookProof\Report\Status;
+use WebhookProof\Sandbox\FakeStripeApi;
 use WebhookProof\Tests\TestCase;
 
 /**
@@ -126,19 +126,19 @@ final class SafetyTest extends TestCase
 
     public function test_given_runs_inside_the_sandbox(): void
     {
-        $blocked = false;
+        $stripeClient = null;
+        $httpIsBlocked = false;
 
-        $this->check('/correct/webhook')->withoutConcurrency()->given(function () use (&$blocked): array {
-            try {
-                (new StripeClient('sk_test_invented'))->customers->create();
-            } catch (\Throwable) {
-                $blocked = true;
-            }
+        // Look at the clients instead of using them: if this test fails, nothing must be sent.
+        $this->check('/correct/webhook')->withoutConcurrency()->given(function () use (&$stripeClient, &$httpIsBlocked): array {
+            $stripeClient = (new \ReflectionProperty(ApiRequestor::class, '_httpClient'))->getValue();
+            $httpIsBlocked = Http::preventingStrayRequests();
 
             return $this->order();
         })->run();
 
-        $this->assertTrue($blocked);
+        $this->assertInstanceOf(FakeStripeApi::class, $stripeClient);
+        $this->assertTrue($httpIsBlocked);
     }
 
     public function test_an_error_in_given_leaves_everything_as_it_was(): void

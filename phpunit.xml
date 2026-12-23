@@ -11,6 +11,8 @@
         <testsuite name="Feature"><directory>tests/Feature</directory></testsuite>
     </testsuites>
     <php>
+        <!-- A proxy that does not exist: even broken code cannot reach the internet from a test. -->
+        <env name="HTTPS_PROXY" value="http://127.0.0.1:9" force="true"/>
         <env name="CACHE_STORE" value="array" force="true"/>
         <env name="QUEUE_CONNECTION" value="sync" force="true"/>
     </php>
