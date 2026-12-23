@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace WebhookProof\Scenarios;
 
+use WebhookProof\Comparison\Difference;
 use WebhookProof\Lab;
 use WebhookProof\Report\Result;
 use WebhookProof\Report\Status;
@@ -51,10 +52,22 @@ final readonly class RetryAfterFailure implements Scenario
                 $lab->deliverUntilAccepted($event);
             }
 
+            $differences = $lab->differences($expected);
+
+            // A real queue may try the job again, and that cannot be imitated here.
+            if ($outcome->failureInQueuedJob) {
+                $differences = array_map(
+                    fn (Difference $difference): Difference => new Difference($difference->message, certain: false),
+                    $differences,
+                );
+            }
+
             $result = Result::fromDifferences(
-                $lab->differences($expected),
+                $differences,
                 '',
-                "stopped before \"{$write}\"".($swallowed ? ', but answered 2xx, so there is no retry' : ''),
+                "stopped before \"{$write}\""
+                    .($outcome->failureInQueuedJob ? ' in a queued job; this is wrong unless your queue tries the job again' : '')
+                    .($swallowed ? ', but answered 2xx, so there is no retry' : ''),
             );
 
             if ($result->status === Status::Fail) {

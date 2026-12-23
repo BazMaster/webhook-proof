@@ -67,8 +67,15 @@ final readonly class EnvironmentGuard
         }
 
         $config = $connection->getConfig();
-        $hosts = $this->hosts(is_array($config) ? $config : []);
-        $sockets = $this->values(is_array($config) ? $config : [], 'unix_socket');
+        $config = is_array($config) ? $config : [];
+
+        // Laravel removes separate read and write servers from the connection, but keeps them in the configuration.
+        $servers = array_intersect_key(
+            (array) $this->config->get("database.connections.{$name}", []),
+            ['read' => true, 'write' => true],
+        );
+        $hosts = $this->hosts([...$config, ...$servers]);
+        $sockets = $this->values([...$config, ...$servers], 'unix_socket');
 
         if ($hosts === [] && $sockets === []) {
             throw new UnsafeEnvironment("The connection \"{$name}\" has no host, so Webhook Proof cannot tell where its data is.");

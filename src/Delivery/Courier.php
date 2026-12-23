@@ -9,6 +9,7 @@ use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Database\Connection;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Http\Request as HttpRequest;
+use Illuminate\Routing\Route;
 use ReflectionProperty;
 use Symfony\Component\HttpFoundation\Response;
 use Throwable;
@@ -44,14 +45,14 @@ final readonly class Courier
 
         $terminatingCallbacks = $this->terminatingCallbacks();
         $this->app->forgetScopedInstances();
-        $this->sandbox->stripe()?->takeWrites();
-        $this->sandbox->stripe()?->takeBlocked();
-        $this->watcher->start((string) $connection->getName(), $failBeforeWrite, $meetingPoint);
+        $this->sandbox->takeStripeWrites();
+        $this->sandbox->takeBlockedCalls();
+        $this->watcher->startDelivery($failBeforeWrite, $meetingPoint);
+        $httpRequest = $this->httpRequest($request);
         ob_start();
 
         try {
             $kernel = $this->app->make(Kernel::class);
-            $httpRequest = $this->httpRequest($request);
             $response = $kernel->handle($httpRequest);
             $status = $response->getStatusCode();
             $error = $this->exceptionOf($response);
@@ -63,9 +64,10 @@ final readonly class Courier
             $error = $exception;
         } finally {
             ob_end_clean();
-            $this->watcher->stop();
+            $this->watcher->stopDelivery();
             $meetingPoint?->finish();
             $this->setTerminatingCallbacks($terminatingCallbacks);
+            $this->forgetController($httpRequest);
         }
 
         // A real server closes the connection after a crash, which cancels open transactions.
@@ -77,11 +79,40 @@ final readonly class Courier
             status: $status,
             error: $error === null || $error instanceof SimulatedFailure ? null : $this->describe($error),
             writes: $this->watcher->writes(),
-            foreignWrites: $this->watcher->foreignWrites(),
-            stripeWrites: $this->sandbox->stripe()?->takeWrites() ?? [],
-            blockedCalls: $this->sandbox->stripe()?->takeBlocked() ?? [],
+            foreignWrites: $this->watcher->takeForeignWrites(),
+            stripeWrites: $this->sandbox->takeStripeWrites(),
+            blockedCalls: $this->sandbox->takeBlockedCalls(),
             failureInjected: $this->watcher->failureInjected(),
+            failureInQueuedJob: $this->watcher->failureInQueuedJob(),
+            refusal: $this->watcher->refusal() ?? $this->unseenConnection(),
         );
+    }
+
+    /**
+     * A route keeps its controller object. In a real server every request gets
+     * a new one, so values kept in its properties must not reach the next delivery.
+     */
+    private function forgetController(HttpRequest $request): void
+    {
+        $route = $request->route();
+
+        if ($route instanceof Route) {
+            $route->flushController();
+        }
+    }
+
+    /**
+     * New connections announce themselves with an event. Event::fake() hides it.
+     */
+    private function unseenConnection(): ?string
+    {
+        foreach ($this->databases->getConnections() as $name => $open) {
+            if (! $this->watcher->isWatched($open)) {
+                return "The connection \"{$name}\" was opened unseen, so its database was not checked. Do not use Event::fake() here.";
+            }
+        }
+
+        return null;
     }
 
     /**

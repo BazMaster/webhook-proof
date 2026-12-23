@@ -13,10 +13,12 @@ final readonly class Report
 
     /**
      * @param  array<string, Result>  $results  scenario name => result
+     * @param  list<string>  $notCompared  columns with random values, as "table.column"
      */
     public function __construct(
         public string $title,
         public array $results,
+        public array $notCompared = [],
     ) {}
 
     public function has(Status $status): bool
@@ -50,6 +52,11 @@ final readonly class Report
             : null;
     }
 
+    public function notComparedText(): string
+    {
+        return 'Not compared, because the value is new every time: '.implode(', ', $this->notCompared);
+    }
+
     public function toText(): string
     {
         $lines = [$this->title];
@@ -64,6 +71,10 @@ final readonly class Report
             if ($this->fixUrl($scenario) !== null) {
                 $lines[] = str_repeat(' ', 31).'How to fix: '.$this->fixUrl($scenario);
             }
+        }
+
+        if ($this->notCompared !== []) {
+            $lines[] = $this->notComparedText();
         }
 
         return implode("\n", $lines);

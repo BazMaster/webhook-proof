@@ -41,18 +41,22 @@ final class SandboxTest extends TestCase
             }
         };
 
-        $this->assertSame(Status::Pass, $this->resultOf($this->checkHandler($handler), 'duplicate delivery')->status);
+        $report = $this->checkHandler($handler)->run();
+        $this->assertSame(Status::Pass, $report->results['duplicate delivery']->status);
+        $this->assertArrayNotHasKey('changing numbers', $report->results);
     }
 
     public function test_the_cache_is_empty_in_every_scenario_and_restored_later(): void
     {
         Cache::put('done', 'value of the application');
 
-        $this->checkHandler(function (): void {
+        $report = $this->checkHandler(function (): void {
             if (Cache::add('done', true)) {
                 DB::table('accounts')->increment('balance', 100);
             }
         })->run();
+
+        $this->assertArrayNotHasKey('changing numbers', $report->results);
 
         $this->assertSame('value of the application', Cache::get('done'));
     }
@@ -117,8 +121,7 @@ final class SandboxTest extends TestCase
     {
         config(['database.connections.billing' => ['driver' => 'mysql', 'host' => 'db.example.com', 'database' => 'billing']]);
 
-        $this->expectException(CannotProve::class);
-        $this->expectExceptionMessage(class_basename(UnsafeEnvironment::class));
+        $this->expectException(UnsafeEnvironment::class);
 
         $this->checkHandler(function (): void {
             DB::connection('billing')->table('charges')->insert(['amount' => 1]);

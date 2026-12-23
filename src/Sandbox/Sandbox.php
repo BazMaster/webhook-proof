@@ -12,8 +12,8 @@ use Illuminate\Filesystem\Filesystem;
 use Illuminate\Http\Client\Factory;
 use Illuminate\Notifications\ChannelManager;
 use Illuminate\Support\Facades\Facade;
+use ReflectionProperty;
 use Stripe\ApiRequestor;
-use Stripe\HttpClient\CurlClient;
 
 /**
  * Keeps the side effects of a handler inside this machine.
@@ -43,7 +43,15 @@ final class Sandbox
 
     private string $cacheName = '';
 
+    private bool $entered = false;
+
     private bool $oldHttpSetting = false;
+
+    /** @var array<string, mixed> */
+    private array $oldStripeClients = [];
+
+    /** @var list<string> */
+    private array $openHttpRequests = [];
 
     private ?FakeStripeApi $stripe = null;
 
@@ -55,6 +63,9 @@ final class Sandbox
 
     public function enter(SandboxSettings $settings): void
     {
+        $this->entered = true;
+        $this->oldServices = [];
+        $this->openHttpRequests = [];
         $this->oldConfig = $this->config->all();
 
         foreach (self::SERVICES as $service) {
@@ -113,13 +124,57 @@ final class Sandbox
         return $this->cacheName;
     }
 
-    public function stripe(): ?FakeStripeApi
+    public function httpRequestStarted(string $request): void
     {
-        return $this->stripe;
+        if ($this->entered) {
+            $this->openHttpRequests[] = $request;
+        }
+    }
+
+    public function httpRequestFinished(string $request): void
+    {
+        $key = array_search($request, $this->openHttpRequests, true);
+
+        if ($key !== false) {
+            unset($this->openHttpRequests[$key]);
+        }
+    }
+
+    /**
+     * Calls that would create or change something at Stripe.
+     *
+     * @return list<string>
+     */
+    public function takeStripeWrites(): array
+    {
+        return $this->stripe?->takeWrites() ?? [];
+    }
+
+    /**
+     * Explanations of requests that were not sent. The handler may have caught
+     * the exception, so the check must ask for them.
+     *
+     * @return list<string>
+     */
+    public function takeBlockedCalls(): array
+    {
+        $http = array_map(
+            fn (string $request): string => "The handler sent a request to another service: {$request}. "
+                .'Webhook Proof blocks such requests. Fake the service with Http::fake() in ->given().',
+            array_values($this->openHttpRequests),
+        );
+        $this->openHttpRequests = [];
+
+        return [...array_map(FakeStripeApi::explain(...), $this->stripe?->takeBlocked() ?? []), ...$http];
     }
 
     public function leave(): void
     {
+        if (! $this->entered) {
+            return;
+        }
+
+        $this->entered = false;
         $this->removeFolder();
         $this->config->set($this->oldConfig);
         $this->rebuild(self::SERVICES);
@@ -131,9 +186,21 @@ final class Sandbox
         $this->app->make(Factory::class)->preventStrayRequests($this->oldHttpSetting);
 
         if ($this->stripe !== null) {
-            ApiRequestor::setHttpClient(CurlClient::instance());
+            foreach ($this->oldStripeClients as $property => $client) {
+                $this->stripeClient($property)->setValue(null, $client);
+            }
+
             $this->stripe = null;
         }
+    }
+
+    /**
+     * The Stripe SDK can set its clients but not return them, and the
+     * application may have put its own fake there.
+     */
+    private function stripeClient(string $property): ReflectionProperty
+    {
+        return new ReflectionProperty(ApiRequestor::class, $property);
     }
 
     private function removeFolder(): void
@@ -169,7 +236,11 @@ final class Sandbox
 
         if (class_exists(ApiRequestor::class)) {
             $this->stripe = new FakeStripeApi($settings->stripeAnswers);
-            ApiRequestor::setHttpClient($this->stripe);
+
+            foreach (['_httpClient', '_streamingHttpClient'] as $property) {
+                $this->oldStripeClients[$property] = $this->stripeClient($property)->getValue();
+                $this->stripeClient($property)->setValue(null, $this->stripe);
+            }
         }
     }
 

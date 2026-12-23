@@ -5,14 +5,18 @@ declare(strict_types=1);
 namespace WebhookProof\Delivery;
 
 use Illuminate\Database\Connection;
+use Illuminate\Queue\SyncQueue;
 use WeakMap;
 use WebhookProof\Exceptions\SimulatedFailure;
+use WebhookProof\Exceptions\UnsafeEnvironment;
+use WebhookProof\Safety\EnvironmentGuard;
 
 /**
- * Sees every query of the handler before it runs.
+ * Sees every query before it runs.
  *
- * It lists the writes, and can stop the handler before a chosen write or make
- * it wait there for other processes.
+ * During the whole check it refuses queries to a database that is not known to
+ * be local. During a delivery it also lists the writes, and can stop the
+ * handler before a chosen write or make it wait there for other processes.
  */
 final class QueryWatcher
 {
@@ -21,13 +25,27 @@ final class QueryWatcher
     /** @var WeakMap<Connection, bool> */
     private WeakMap $watched;
 
-    private bool $active = false;
+    /** @var WeakMap<Connection, string> connections that were refused, with the reason */
+    private WeakMap $refused;
 
-    private string $mainConnection = '';
+    /** @var WeakMap<Connection, bool> */
+    private WeakMap $accepted;
+
+    private bool $checking = false;
+
+    private bool $delivering = false;
+
+    private ?Connection $main = null;
+
+    private ?string $refusal = null;
 
     private ?int $failBeforeWrite = null;
 
     private ?MeetingPoint $meetingPoint = null;
+
+    private bool $failureInjected = false;
+
+    private bool $failureInQueuedJob = false;
 
     /** @var list<string> */
     private array $writes = [];
@@ -35,13 +53,38 @@ final class QueryWatcher
     /** @var list<string> */
     private array $foreignWrites = [];
 
-    private bool $failureInjected = false;
-
-    public function __construct()
+    public function __construct(private readonly EnvironmentGuard $guard)
     {
         $this->watched = new WeakMap;
+        $this->refused = new WeakMap;
+        $this->accepted = new WeakMap;
     }
 
+    public function beginCheck(Connection $main): void
+    {
+        $this->checking = true;
+        $this->main = $main;
+        $this->refusal = null;
+        $this->foreignWrites = [];
+        $this->watch($main);
+    }
+
+    public function endCheck(): void
+    {
+        $this->checking = false;
+        $this->delivering = false;
+        $this->main = null;
+    }
+
+    public function isChecking(): bool
+    {
+        return $this->checking;
+    }
+
+    /**
+     * Laravel has no way to remove such a callback, so it is added once and
+     * does nothing outside a check.
+     */
     public function watch(Connection $connection): void
     {
         if (isset($this->watched[$connection])) {
@@ -50,34 +93,34 @@ final class QueryWatcher
 
         $this->watched[$connection] = true;
         $connection->beforeExecuting(function (string $query, array $bindings, Connection $connection): void {
-            if ($this->active) {
-                $this->beforeQuery($query, (string) $connection->getName());
+            if ($this->checking) {
+                $this->refuseUnsafe($connection);
+                $this->beforeQuery($query, $connection);
             }
         });
+    }
+
+    public function isWatched(Connection $connection): bool
+    {
+        return isset($this->watched[$connection]);
     }
 
     /**
      * @param  int|null  $failBeforeWrite  1 stops the handler before its first write
      */
-    public function start(string $mainConnection, ?int $failBeforeWrite, ?MeetingPoint $meetingPoint): void
+    public function startDelivery(?int $failBeforeWrite, ?MeetingPoint $meetingPoint): void
     {
-        $this->active = true;
-        $this->mainConnection = $mainConnection;
+        $this->delivering = true;
         $this->failBeforeWrite = $failBeforeWrite;
         $this->meetingPoint = $meetingPoint;
         $this->writes = [];
-        $this->foreignWrites = [];
         $this->failureInjected = false;
+        $this->failureInQueuedJob = false;
     }
 
-    public function stop(): void
+    public function stopDelivery(): void
     {
-        $this->active = false;
-    }
-
-    public function isActive(): bool
-    {
-        return $this->active;
+        $this->delivering = false;
     }
 
     /**
@@ -89,11 +132,15 @@ final class QueryWatcher
     }
 
     /**
+     * Writes to tables that are not compared and not restored.
+     *
      * @return list<string>
      */
-    public function foreignWrites(): array
+    public function takeForeignWrites(): array
     {
-        return $this->foreignWrites;
+        [$writes, $this->foreignWrites] = [$this->foreignWrites, []];
+
+        return $writes;
     }
 
     public function failureInjected(): bool
@@ -101,17 +148,67 @@ final class QueryWatcher
         return $this->failureInjected;
     }
 
-    private function beforeQuery(string $query, string $connection): void
+    public function failureInQueuedJob(): bool
+    {
+        return $this->failureInQueuedJob;
+    }
+
+    /**
+     * Why a database was refused during this check. The handler may have caught
+     * the exception, so the check must ask for it.
+     */
+    public function refusal(): ?string
+    {
+        return $this->refusal;
+    }
+
+    /**
+     * Laravel keeps a refused connection and returns it again, so every query
+     * is checked and not only the first use.
+     */
+    private function refuseUnsafe(Connection $connection): void
+    {
+        if (isset($this->accepted[$connection])) {
+            return;
+        }
+
+        try {
+            if (isset($this->refused[$connection])) {
+                throw new UnsafeEnvironment($this->refused[$connection]);
+            }
+
+            $this->guard->checkDatabase($connection);
+            $this->accepted[$connection] = true;
+        } catch (UnsafeEnvironment $exception) {
+            $this->refused[$connection] = $exception->getMessage();
+            $this->refusal ??= $exception->getMessage();
+
+            throw $exception;
+        }
+    }
+
+    private function beforeQuery(string $query, Connection $connection): void
     {
         if (preg_match(self::WRITE, $query, $match) !== 1) {
             return;
         }
 
-        $write = strtolower($match[1]).' '.str_replace(['`', '"', '[', ']'], '', $match[2]);
+        $table = str_replace(['`', '"', '[', ']'], '', $match[2]);
+        $write = strtolower($match[1]).' '.$table;
 
-        if ($connection !== $this->mainConnection) {
-            $this->foreignWrites[] = "{$write} ({$connection})";
+        if ($connection !== $this->main && $connection->getName() !== $this->main?->getName()) {
+            $this->foreignWrites[] = "{$write} (connection {$connection->getName()})";
 
+            return;
+        }
+
+        if (str_contains($table, '.') && ! $this->isMainSchema(explode('.', $table)[0], $connection)) {
+            $this->foreignWrites[] = $write;
+
+            return;
+        }
+
+        if (! $this->delivering) {
             return;
         }
 
@@ -119,10 +216,35 @@ final class QueryWatcher
 
         if (count($this->writes) === $this->failBeforeWrite) {
             $this->failureInjected = true;
+            $this->failureInQueuedJob = $this->isInsideQueuedJob();
 
             throw new SimulatedFailure("Webhook Proof stopped the handler before \"{$write}\".");
         }
 
         $this->meetingPoint?->arrive();
+    }
+
+    private function isMainSchema(string $schema, Connection $connection): bool
+    {
+        return in_array($schema, $connection->getSchemaBuilder()->getCurrentSchemaListing() ?? [], true);
+    }
+
+    /**
+     * A real queue may try such a job again. Jobs sent with dispatchSync() or
+     * dispatchAfterResponse() also pass the sync queue, but have no second try.
+     */
+    private function isInsideQueuedJob(): bool
+    {
+        $inQueue = false;
+
+        foreach (debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS) as $frame) {
+            if ($frame['function'] === 'dispatchSync') {
+                return false;
+            }
+
+            $inQueue = $inQueue || ($frame['class'] ?? '') === SyncQueue::class;
+        }
+
+        return $inQueue;
     }
 }

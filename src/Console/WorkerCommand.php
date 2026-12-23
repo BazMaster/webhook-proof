@@ -10,6 +10,7 @@ use Illuminate\Database\DatabaseManager;
 use Illuminate\Support\Carbon;
 use WebhookProof\Delivery\Courier;
 use WebhookProof\Delivery\MeetingPoint;
+use WebhookProof\Delivery\QueryWatcher;
 use WebhookProof\Delivery\WorkerJob;
 use WebhookProof\Delivery\WorkerPool;
 use WebhookProof\Safety\EnvironmentGuard;
@@ -32,6 +33,7 @@ final class WorkerCommand extends Command
         DatabaseManager $databases,
         Sandbox $sandbox,
         Courier $courier,
+        QueryWatcher $watcher,
     ): int {
         $guard->checkEnvironment();
         $job = WorkerJob::decode((string) fgets(STDIN));
@@ -43,6 +45,7 @@ final class WorkerCommand extends Command
         $connection = $databases->connection($job->connection);
         $guard->checkDatabase($connection);
         $connection->getPdo();
+        $watcher->beginCheck($connection);
 
         if ($job->frozenTime !== null) {
             Carbon::setTestNow($job->frozenTime);
@@ -57,7 +60,7 @@ final class WorkerCommand extends Command
             return self::FAILURE;
         }
 
-        $meetingPoint = new MeetingPoint($job->meetingFolder, $job->workers, $job->waitMilliseconds);
+        $meetingPoint = new MeetingPoint($job->meetingFolder, $job->workers, $job->waitMilliseconds, $job->turn);
         $outcome = $courier->deliver($job->request, $connection, meetingPoint: $meetingPoint);
         fwrite(STDOUT, "\n".WorkerPool::RESULT.base64_encode(serialize($outcome))."\n");
 

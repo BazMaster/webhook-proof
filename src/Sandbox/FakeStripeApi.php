@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace WebhookProof\Sandbox;
 
 use Stripe\HttpClient\ClientInterface;
+use Stripe\HttpClient\StreamingClientInterface;
 use WebhookProof\Exceptions\ExternalCallBlocked;
 
 /**
@@ -13,7 +14,7 @@ use WebhookProof\Exceptions\ExternalCallBlocked;
  * It answers with the examples given by the user, refuses everything else and
  * remembers the calls that would create or change something at Stripe.
  */
-final class FakeStripeApi implements ClientInterface
+final class FakeStripeApi implements ClientInterface, StreamingClientInterface
 {
     /** @var list<string> */
     private array $writes = [];
@@ -53,6 +54,23 @@ final class FakeStripeApi implements ClientInterface
         }
 
         return [json_encode($this->answers[$call], JSON_THROW_ON_ERROR), 200, []];
+    }
+
+    /**
+     * Downloads of files. There are no example answers for them.
+     *
+     * @param  string  $method
+     * @param  string  $absUrl
+     * @param  array<array-key, mixed>  $headers
+     * @param  array<array-key, mixed>  $params
+     * @param  bool  $hasFile
+     * @param  callable  $readBodyChunkCallable
+     */
+    public function requestStream($method, $absUrl, $headers, $params, $hasFile, $readBodyChunkCallable, ...$rest): never
+    {
+        $this->blocked[] = $call = strtoupper($method).' '.parse_url($absUrl, PHP_URL_PATH);
+
+        throw new ExternalCallBlocked(self::explain($call));
     }
 
     public static function explain(string $call): string

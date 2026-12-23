@@ -30,14 +30,15 @@ final readonly class WorkerPool
     ) {}
 
     /**
+     * @param  list<WorkerJob>  $jobs  one for each process
      * @return list<Outcome>
      */
-    public function send(WorkerJob $job, int $count): array
+    public function send(array $jobs): array
     {
         $workers = [];
 
         try {
-            for ($i = 0; $i < $count; $i++) {
+            foreach ($jobs as $job) {
                 $input = new InputStream;
                 $process = $this->process($input);
                 $process->start();

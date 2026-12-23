@@ -13,3 +13,5 @@ Route::post('/broken/webhook', BrokenHandler::class);
 Route::post('/correct/webhook', CorrectHandler::class);
 Route::post('/plain/webhook', PlainHandler::class);
 Route::webhooks('/spatie/webhook', 'stripe');
+
+require __DIR__.'/collection.php';

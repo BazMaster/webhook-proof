@@ -69,6 +69,28 @@ final readonly class Comparator
     }
 
     /**
+     * Columns that matter but are different after every delivery.
+     *
+     * @return array{numbers: list<string>, others: list<string>} as "table.column"
+     */
+    public function uncomparable(Noise $noise): array
+    {
+        $found = ['numbers' => [], 'others' => []];
+
+        foreach ($noise->uncomparable() as $table => $columns) {
+            foreach ($columns as $column) {
+                $isId = $column === 'id' || str_ends_with($column, '_id');
+
+                if (! $isId && ! $this->rules->ignoresTable($table) && ! $this->rules->ignoresColumn($table, $column)) {
+                    $found[$noise->isSuspicious($table, $column) ? 'numbers' : 'others'][] = "{$table}.{$column}";
+                }
+            }
+        }
+
+        return $found;
+    }
+
+    /**
      * @return list<string>
      */
     private function compareNewRows(string $table, Expected $expected, Snapshot $actual): array
