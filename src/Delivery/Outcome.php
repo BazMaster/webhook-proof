@@ -28,7 +28,7 @@ final readonly class Outcome
         public bool $failureInjected = false,
         public bool $failureInQueuedJob = false,
         public ?string $refusal = null,
-        public int $readsBeforeFirstWrite = 0,
+        public int $queryCount = 0,
     ) {}
 
     /**

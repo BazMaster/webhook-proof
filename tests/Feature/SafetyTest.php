@@ -74,6 +74,17 @@ final class SafetyTest extends TestCase
             rescue($write, report: false);
             rescue($write, report: false);
         }];
+        yield 'a tenant connection is led to another database' => [false, function (): void {
+            $settings = config('database.connections');
+            config(['database.connections.second' => $settings['second']]);
+            DB::connection('second')->table('charges')->count();
+
+            config(['database.connections.second' => $settings['refused']]);
+            rescue(function (): void {
+                DB::reconnect('second');
+                DB::connection('second')->table('charges')->insert(['amount' => 1]);
+            }, report: false);
+        }];
         yield 'in given()' => [true, fn () => rescue($write, report: false)];
     }
 
@@ -180,6 +191,49 @@ final class SafetyTest extends TestCase
         $this->assertStringContainsString('Not proven', $process->getErrorOutput());
         $this->assertSame(0, DB::table('accounts')->count());
         $this->assertSame(0, DB::table('orders')->count());
+    }
+
+    #[DataProvider('signals')]
+    public function test_a_stopped_check_restores_the_rows(string $environment, int $signal): void
+    {
+        if (DB::getDriverName() === 'sqlite') {
+            $this->markTestSkipped('Another process needs a real database.');
+        }
+
+        $process = new Process(
+            [PHP_BINARY, dirname(__DIR__, 2).'/workbench/artisan', 'webhook:proof', 'correct', '-v'],
+            dirname(__DIR__, 2),
+            ['APP_ENV' => $environment],
+        );
+        $process->start();
+        $process->waitUntil(fn (string $type, string $output): bool => str_contains($output, 'running: concurrent'));
+        usleep(random_int(0, 2_000_000));
+        $process->signal($signal);
+
+        $this->assertSame(2, $process->wait(), $process->getOutput().$process->getErrorOutput());
+        $this->assertSame(0, DB::table('accounts')->count());
+        $this->assertSame(0, DB::table('orders')->count());
+        $this->assertSame(0, DB::table('credits')->count());
+    }
+
+    /** @return iterable<string, array{string, int}> */
+    public static function signals(): iterable
+    {
+        yield 'Ctrl+C, testing' => ['testing', 2];
+        yield 'Ctrl+C, local' => ['local', 2];
+        yield 'kill, testing' => ['testing', 15];
+    }
+
+    public function test_a_fake_of_a_service_that_is_down_is_fine(): void
+    {
+        $this->checkHandler(function (): void {
+            DB::table('orders')->update(['status' => 'paid']);
+            rescue(fn () => Http::post('https://example.com/notify'), report: false);
+        })->given(function (): array {
+            Http::fake(['example.com/*' => Http::failedConnection()]);
+
+            return $this->order();
+        })->assertSafe();
     }
 
     public function test_a_hidden_http_request_stops_the_check(): void

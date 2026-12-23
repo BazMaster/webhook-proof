@@ -33,9 +33,6 @@ final class ProofCommand extends Command
 
     public function handle(Definitions $definitions, EnvironmentGuard $guard): int
     {
-        // Ctrl+C ends PHP in the normal way, so that the database is restored.
-        $this->trap(fn (): array => [SIGINT, SIGTERM], fn () => exit(self::NOT_PROVEN));
-
         try {
             $guard->checkEnvironment();
             $proof = $this->proof($definitions);

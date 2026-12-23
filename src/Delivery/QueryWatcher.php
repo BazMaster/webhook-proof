@@ -25,10 +25,7 @@ final class QueryWatcher
     /** @var WeakMap<Connection, bool> */
     private WeakMap $watched;
 
-    /** @var WeakMap<Connection, string> connections that were refused, with the reason */
-    private WeakMap $refused;
-
-    /** @var WeakMap<Connection, bool> */
+    /** @var WeakMap<Connection, string> the state in which a connection was accepted */
     private WeakMap $accepted;
 
     private bool $checking = false;
@@ -49,8 +46,6 @@ final class QueryWatcher
 
     private int $queries = 0;
 
-    private ?int $readsBeforeFirstWrite = null;
-
     /** @var list<string> */
     private array $writes = [];
 
@@ -60,7 +55,6 @@ final class QueryWatcher
     public function __construct(private readonly EnvironmentGuard $guard)
     {
         $this->watched = new WeakMap;
-        $this->refused = new WeakMap;
         $this->accepted = new WeakMap;
     }
 
@@ -119,7 +113,6 @@ final class QueryWatcher
         $this->meetingPoint = $meetingPoint;
         $this->writes = [];
         $this->queries = 0;
-        $this->readsBeforeFirstWrite = null;
         $this->failureInjected = false;
         $this->failureInQueuedJob = false;
     }
@@ -137,9 +130,12 @@ final class QueryWatcher
         return $this->writes;
     }
 
-    public function readsBeforeFirstWrite(): int
+    /**
+     * How many queries of any kind the main database got.
+     */
+    public function queryCount(): int
     {
-        return $this->readsBeforeFirstWrite ?? 0;
+        return $this->queries;
     }
 
     /**
@@ -174,24 +170,23 @@ final class QueryWatcher
     }
 
     /**
-     * Laravel keeps a refused connection and returns it again, so every query
-     * is checked and not only the first use.
+     * Laravel keeps a refused connection and returns it again, and
+     * DB::reconnect() can lead the same object to another server. So every
+     * query is checked, and an accepted connection is trusted only until its
+     * settings or its link to the server change.
      */
     private function refuseUnsafe(Connection $connection): void
     {
-        if (isset($this->accepted[$connection])) {
+        $state = $this->guard->fingerprint($connection);
+
+        if (($this->accepted[$connection] ?? null) === $state) {
             return;
         }
 
         try {
-            if (isset($this->refused[$connection])) {
-                throw new UnsafeEnvironment($this->refused[$connection]);
-            }
-
             $this->guard->checkDatabase($connection);
-            $this->accepted[$connection] = true;
+            $this->accepted[$connection] = $state;
         } catch (UnsafeEnvironment $exception) {
-            $this->refused[$connection] = $exception->getMessage();
             $this->refusal ??= $exception->getMessage();
 
             throw $exception;
@@ -225,7 +220,6 @@ final class QueryWatcher
             return;
         }
 
-        $this->readsBeforeFirstWrite ??= $this->queries;
         $this->writes[] = $write;
 
         if (count($this->writes) === $this->failBeforeWrite) {

@@ -34,21 +34,25 @@ final readonly class Snapshot
 
     public function sameAs(self $other): bool
     {
-        // Loose comparison of arrays ignores the order of rows. Every value is
-        // a scalar from the same driver, so serialize() keeps the types strict.
-        return $this->fingerprint() === $other->fingerprint();
+        return $this->countDifferentRows($other) === 0;
     }
 
-    private function fingerprint(): string
+    /**
+     * Rows that were added, deleted or changed.
+     */
+    public function countDifferentRows(self $other): int
     {
-        $tables = $this->tables;
+        $count = 0;
 
-        foreach ($tables as &$rows) {
-            ksort($rows, SORT_STRING);
+        foreach (array_keys($this->tables + $other->tables) as $table) {
+            [$rows, $otherRows] = [$this->rows($table), $other->rows($table)];
+            $count += count(array_diff_key($otherRows, $rows));
+
+            foreach ($rows as $key => $row) {
+                $count += ($otherRows[$key] ?? null) === $row ? 0 : 1;
+            }
         }
 
-        ksort($tables);
-
-        return hash('sha256', serialize($tables));
+        return $count;
     }
 }

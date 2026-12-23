@@ -20,6 +20,6 @@ final readonly class Expected
         public Noise $noise,
         public array $stripeWrites,
         public int $writeCount,
-        public int $readsBeforeFirstWrite,
+        public int $queryCount,
     ) {}
 }

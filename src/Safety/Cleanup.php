@@ -8,10 +8,12 @@ use Closure;
 use Throwable;
 
 /**
- * Restores the database even if the handler ends the PHP process.
+ * Restores the database even if the check is stopped in the middle.
  *
  * After exit() or a fatal error no "finally" block runs, but shutdown
- * functions do. Without this the rows would stay, and the exit code would be 0.
+ * functions do. Ctrl+C and a normal "kill" are turned into exit() here.
+ * Laravel's own trap() is not used, because it is off in the "testing"
+ * environment.
  */
 final class Cleanup
 {
@@ -20,41 +22,76 @@ final class Cleanup
     /** @var (Closure(): void)|null */
     private ?Closure $work;
 
+    /** @var array<int, mixed> signal => earlier handler */
+    private array $oldSignalHandlers = [];
+
+    private bool $oldAsyncSignals = false;
+
     /**
      * @param  Closure(): void  $work
      */
     public function __construct(Closure $work)
     {
         $this->work = $work;
+        register_shutdown_function($this->afterUnexpectedEnd(...));
 
-        register_shutdown_function(function (): void {
-            if ($this->work === null) {
-                return;
+        // Windows has no signals in PHP.
+        if (extension_loaded('pcntl')) {
+            $this->oldAsyncSignals = pcntl_async_signals(true);
+
+            foreach ([SIGINT, SIGTERM] as $signal) {
+                $this->oldSignalHandlers[$signal] = pcntl_signal_get_handler($signal);
+                pcntl_signal($signal, fn () => exit(self::NOT_PROVEN));
             }
-
-            while (ob_get_level() > 0) {
-                ob_end_clean();
-            }
-
-            fwrite(STDERR, "\nNot proven. The PHP process was ended during the check, for example by exit() in the handler.\n"
-                ."Return a response instead. The database is being restored.\n");
-
-            try {
-                $this->run();
-            } catch (Throwable $exception) {
-                fwrite(STDERR, $exception->getMessage()."\n");
-            }
-
-            exit(self::NOT_PROVEN);
-        });
+        }
     }
 
     public function run(): void
     {
-        [$work, $this->work] = [$this->work, null];
-
-        if ($work !== null) {
-            $work();
+        if ($this->work === null) {
+            return;
         }
+
+        // A second Ctrl+C must not stop the restore.
+        foreach (array_keys($this->oldSignalHandlers) as $signal) {
+            pcntl_signal($signal, SIG_IGN);
+        }
+
+        try {
+            ($this->work)();
+        } finally {
+            // Not reached after exit(), so the shutdown function would try once more.
+            $this->work = null;
+
+            foreach ($this->oldSignalHandlers as $signal => $handler) {
+                pcntl_signal($signal, is_callable($handler) || is_int($handler) ? $handler : SIG_DFL);
+            }
+
+            if ($this->oldSignalHandlers !== []) {
+                pcntl_async_signals($this->oldAsyncSignals);
+            }
+        }
+    }
+
+    private function afterUnexpectedEnd(): void
+    {
+        if ($this->work === null) {
+            return;
+        }
+
+        while (ob_get_level() > 0) {
+            ob_end_clean();
+        }
+
+        fwrite(STDERR, "\nNot proven. The check was stopped in the middle, by you or by exit() in the handler.\n"
+            ."A handler should return a response instead. The database is being restored.\n");
+
+        try {
+            $this->run();
+        } catch (Throwable $exception) {
+            fwrite(STDERR, $exception->getMessage()."\n");
+        }
+
+        exit(self::NOT_PROVEN);
     }
 }

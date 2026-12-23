@@ -34,8 +34,8 @@ final readonly class Comparator
                 ...$this->compareOldRows($table, $expected, $actual),
             ];
 
-            foreach (array_unique($messages) as $message) {
-                $differences[] = new Difference($message, $certain);
+            foreach ($messages as $message => $tooMuch) {
+                $differences[] = new Difference($message, $certain, $tooMuch);
             }
         }
 
@@ -91,7 +91,7 @@ final readonly class Comparator
     }
 
     /**
-     * @return list<string>
+     * @return array<string, bool> message => is it more than expected?
      */
     private function compareNewRows(string $table, Expected $expected, Snapshot $actual): array
     {
@@ -99,7 +99,7 @@ final readonly class Comparator
         $found = $this->sortForPairing($table, $actual->newRows($table, $expected->start), $expected->noise);
 
         if (count($wanted) !== count($found)) {
-            return ["{$table}: ".count($wanted).' expected, '.count($found).' created'];
+            return ["{$table}: ".count($wanted).' expected, '.count($found).' created' => count($found) > count($wanted)];
         }
 
         $messages = [];
@@ -114,7 +114,7 @@ final readonly class Comparator
     /**
      * Rows that existed before the event.
      *
-     * @return list<string>
+     * @return array<string, bool>
      */
     private function compareOldRows(string $table, Expected $expected, Snapshot $actual): array
     {
@@ -127,7 +127,7 @@ final readonly class Comparator
             if ($wanted !== null && $found !== null) {
                 $messages = [...$messages, ...$this->compareRow($table, $wanted, $found, $expected->noise)];
             } elseif ($wanted !== $found) {
-                $messages[] = "{$table}: a row ".($wanted === null ? 'should have been deleted' : 'was deleted');
+                $messages["{$table}: a row ".($wanted === null ? 'should have been deleted' : 'was deleted')] = false;
             }
         }
 
@@ -137,7 +137,7 @@ final readonly class Comparator
     /**
      * @param  array<string, mixed>  $wanted
      * @param  array<string, mixed>  $found
-     * @return list<string>
+     * @return array<string, bool>
      */
     private function compareRow(string $table, array $wanted, array $found, Noise $noise): array
     {
@@ -145,7 +145,9 @@ final readonly class Comparator
 
         foreach ($wanted as $column => $value) {
             if (! $this->rules->ignoresColumn($table, $column) && ! $noise->sameValue($table, $column, $value, $found[$column] ?? null)) {
-                $messages[] = "{$table}.{$column}: {$this->show($value)} expected, got {$this->show($found[$column] ?? null)}";
+                $actual = $found[$column] ?? null;
+                $messages["{$table}.{$column}: {$this->show($value)} expected, got {$this->show($actual)}"]
+                    = is_numeric($value) && is_numeric($actual) && $actual > $value;
             }
         }
 
@@ -183,7 +185,7 @@ final readonly class Comparator
             [$wanted, $found] = [$expected[$call] ?? 0, $actual[$call] ?? 0];
 
             if ($wanted !== $found) {
-                $differences[] = new Difference("Stripe API {$call}: {$wanted} expected, {$found} sent", true);
+                $differences[] = new Difference("Stripe API {$call}: {$wanted} expected, {$found} sent", certain: true, tooMuch: $found > $wanted);
             }
         }
 

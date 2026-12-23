@@ -12,9 +12,9 @@ namespace WebhookProof\Delivery;
  *
  * - together: before every write all processes wait for each other. All of them
  *   have asked "is this event new?" before any of them writes.
- * - one by one: every process stops at its own query, before the first write or
- *   a little earlier, and then they finish in turn. The later ones act on old
- *   answers, but read a fresh balance.
+ * - one by one: every process stops before another query, and then they finish
+ *   in turn. A later one has old answers to its first queries and fresh answers
+ *   to the others, as if the other processes had run exactly in between.
  *
  * If a handler is safe because of a lock, the others never arrive, so the
  * waiting ends after a time limit. Processes see each other through small
@@ -22,12 +22,10 @@ namespace WebhookProof\Delivery;
  */
 final class MeetingPoint
 {
-    /** A handler with many writes under one lock must not wait at each of them. */
-    private const int LONGEST_TOTAL_WAIT = 3;
-
     private int $place = 0;
 
-    private float $secondsLeft;
+    /** Once a process has waited in vain, it holds a lock and must not keep it any longer: the lock may expire. */
+    private bool $hasGivenUp = false;
 
     /**
      * @param  int|null  $turn  0 for the first process in "one by one", null for "together"
@@ -39,9 +37,7 @@ final class MeetingPoint
         private readonly int $waitMilliseconds,
         private readonly ?int $turn = null,
         private readonly int $stopBeforeQuery = 1,
-    ) {
-        $this->secondsLeft = self::LONGEST_TOTAL_WAIT * $waitMilliseconds / 1000;
-    }
+    ) {}
 
     /**
      * @param  int  $number  1 for the first query of the handler
@@ -87,16 +83,15 @@ final class MeetingPoint
     private function waitUntil(\Closure $condition): bool
     {
         $start = microtime(true);
-        $limit = min($this->waitMilliseconds / 1000, $this->secondsLeft);
 
         while (! $condition()) {
-            if ($this->count("abandoned-{$this->place}") > 0) {
+            if ($this->hasGivenUp || $this->count("abandoned-{$this->place}") > 0) {
                 return false;
             }
 
-            if (microtime(true) - $start >= $limit) {
+            if (microtime(true) - $start >= $this->waitMilliseconds / 1000) {
                 $this->leaveMark("abandoned-{$this->place}");
-                $this->secondsLeft -= $limit;
+                $this->hasGivenUp = true;
 
                 return false;
             }

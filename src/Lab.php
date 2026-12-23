@@ -129,12 +129,13 @@ final class Lab
     }
 
     /**
-     * @param  bool  $oneByOne  let the processes finish in turn after all of them have started
+     * @param  list<int>  $stops  query numbers: one process stops before each of them, and then they
+     *                            finish in turn; an empty list keeps all processes together
      * @return list<Outcome>
      */
-    public function deliverTogether(WebhookEvent $event, int $workers, bool $oneByOne): array
+    public function deliverTogether(WebhookEvent $event, int $workers, array $stops = []): array
     {
-        $workers = max(2, $workers);
+        $workers = $stops === [] ? max(2, $workers) : count($stops);
         $config = $this->connection->getConfig();
         $job = new WorkerJob(
             request: $this->request($event),
@@ -150,7 +151,7 @@ final class Lab
 
         try {
             $outcomes = $this->workers->send(array_map(
-                fn (int $i): WorkerJob => $oneByOne ? $job->withTurn($i, $this->stopBeforeQuery($i)) : $job,
+                fn (int $i): WorkerJob => $stops === [] ? $job : $job->withTurn($i, $stops[$i]),
                 range(0, $workers - 1),
             ));
         } catch (ProcessTimedOutException) {
@@ -162,18 +163,6 @@ final class Lab
         }
 
         return $outcomes;
-    }
-
-    /**
-     * The first two processes stop before their first write, when they have
-     * read everything. The next ones stop one read earlier each, because the
-     * dangerous moment can also be between two reads.
-     */
-    private function stopBeforeQuery(int $turn): int
-    {
-        $firstWrite = $this->expectedOfMainEvent->readsBeforeFirstWrite + 1;
-
-        return max(1, $firstWrite - max(0, $turn - 1));
     }
 
     /**
@@ -257,7 +246,7 @@ final class Lab
      */
     private function learn(array $indexes): Expected
     {
-        [$first, $stripeWrites, $writeCount, $readsBeforeFirstWrite] = $this->deliverNormally($indexes);
+        [$first, $stripeWrites, $writeCount, $queryCount] = $this->deliverNormally($indexes);
 
         if (! $this->comparator->hasChanges($this->start, $first) && $stripeWrites === []) {
             throw new CannotProve(
@@ -276,28 +265,28 @@ final class Lab
             Noise::between($this->start, $first, $second),
             $stripeWrites,
             $writeCount,
-            $readsBeforeFirstWrite,
+            $queryCount,
         );
     }
 
     /**
      * @param  list<int>  $indexes
-     * @return array{Snapshot, list<string>, int, int} state, calls to Stripe, writes, reads before the first write
+     * @return array{Snapshot, list<string>, int, int} state, calls to Stripe, writes, all queries
      */
     private function deliverNormally(array $indexes): array
     {
         $this->reset();
         $events = $this->allEvents();
         $writeCount = 0;
-        $readsBeforeFirstWrite = 0;
+        $queryCount = 0;
 
         foreach ($indexes as $index) {
             $outcome = $this->mustAccept($events[$index]);
             $writeCount += count($outcome->writes);
-            $readsBeforeFirstWrite = $outcome->readsBeforeFirstWrite;
+            $queryCount = $outcome->queryCount;
         }
 
-        return [$this->database->snapshot(), $this->stripeWrites, $writeCount, $readsBeforeFirstWrite];
+        return [$this->database->snapshot(), $this->stripeWrites, $writeCount, $queryCount];
     }
 
     private function mustAccept(WebhookEvent $event): Outcome

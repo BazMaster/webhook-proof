@@ -51,31 +51,37 @@ final class Database
     public function restore(Snapshot $target): void
     {
         $current = $this->readAll(null);
+        $fewest = $current->countDifferentRows($target);
         $replaceRows = false;
+        $passesWithoutProgress = 0;
 
-        while (! $current->sameAs($target)) {
+        while ($fewest > 0) {
             $error = null;
 
             foreach ($this->tables() as $table) {
                 $error = $this->restoreTable($table, $current, $target, $replaceRows) ?? $error;
             }
 
-            $previous = $current;
             $current = $this->readAll(null);
+            $left = $current->countDifferentRows($target);
 
-            if (! $current->sameAs($previous)) {
+            if ($left < $fewest) {
+                $fewest = $left;
+                $passesWithoutProgress = 0;
+
                 continue;
             }
 
-            if ($replaceRows) {
+            $replaceRows = true;
+
+            // Replacing a row takes two passes: delete, then insert.
+            if (++$passesWithoutProgress > 4) {
                 throw new CannotProve(
                     'Webhook Proof could not restore the database, so it now contains rows from the check. '
                     .'Recreate it, for example with "php artisan migrate:fresh". '
                     .($error?->getMessage() ?? '')
                 );
             }
-
-            $replaceRows = true;
         }
     }
 

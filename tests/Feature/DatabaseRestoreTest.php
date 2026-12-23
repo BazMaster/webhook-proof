@@ -98,6 +98,31 @@ final class DatabaseRestoreTest extends TestCase
         $this->assertSame([1 => 'a', 2 => 'b'], DB::table('accounts')->orderBy('id')->pluck('stripe_id', 'id')->all());
     }
 
+    public function test_it_ends_when_a_trigger_changes_every_update(): void
+    {
+        if (DB::getDriverName() !== 'pgsql') {
+            $this->markTestSkipped('The trigger is written for PostgreSQL.');
+        }
+
+        DB::statement('create table notes (id int primary key, name text, changed_at timestamp(6))');
+        DB::statement('create or replace function touch_note() returns trigger as $$ begin new.changed_at = clock_timestamp(); return new; end $$ language plpgsql');
+        DB::statement('create trigger touch before update on notes for each row execute function touch_note()');
+
+        try {
+            DB::table('notes')->insert(['id' => 1, 'name' => 'one', 'changed_at' => '2026-01-01 00:00:00']);
+            $database = new Database(DB::connection());
+            $snapshot = $database->snapshot();
+
+            DB::table('notes')->update(['name' => 'changed']);
+            $database->restore($snapshot);
+
+            $this->assertTrue($database->snapshot()->sameAs($snapshot));
+        } finally {
+            DB::statement('drop table notes');
+            DB::statement('drop function touch_note');
+        }
+    }
+
     public function test_it_restores_identity_columns_of_postgresql(): void
     {
         if (DB::getDriverName() !== 'pgsql') {

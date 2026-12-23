@@ -6,6 +6,7 @@ namespace WebhookProof;
 
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Database\Events\ConnectionEstablished;
+use Illuminate\Http\Client\Events\ConnectionFailed;
 use Illuminate\Http\Client\Events\RequestSending;
 use Illuminate\Http\Client\Events\ResponseReceived;
 use Illuminate\Support\ServiceProvider;
@@ -41,11 +42,11 @@ final class WebhookProofServiceProvider extends ServiceProvider
             }
         });
 
-        // A request that is sent but gets no response was blocked.
+        // A request that is sent but gets no answer was blocked. A fake may answer with a failed connection.
         $events->listen(function (RequestSending $event): void {
             $this->app->make(Sandbox\Sandbox::class)->httpRequestStarted($event->request->method().' '.$event->request->url());
         });
-        $events->listen(function (ResponseReceived $event): void {
+        $events->listen(function (ResponseReceived|ConnectionFailed $event): void {
             $this->app->make(Sandbox\Sandbox::class)->httpRequestFinished($event->request->method().' '.$event->request->url());
         });
 
