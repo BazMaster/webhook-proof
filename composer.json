@@ -1,0 +1,47 @@
+{
+    "name": "bazmaster/webhook-proof",
+    "description": "Find out if your Laravel webhook handler charges customers twice. One command.",
+    "keywords": ["laravel", "webhook", "stripe", "idempotency", "testing", "cashier", "concurrency"],
+    "license": "MIT",
+    "type": "library",
+    "authors": [
+        { "name": "Vasili Stoleicov" }
+    ],
+    "require": {
+        "php": "^8.3",
+        "laravel/framework": "^12.0 || ^13.0",
+        "symfony/process": "^7.2 || ^8.0"
+    },
+    "require-dev": {
+        "larastan/larastan": "^3.0",
+        "laravel/cashier": "^16.0",
+        "laravel/pint": "^1.18",
+        "orchestra/testbench": "^10.0 || ^11.0",
+        "phpunit/phpunit": "^12.5",
+        "spatie/laravel-webhook-client": "^3.4"
+    },
+    "autoload": {
+        "psr-4": { "WebhookProof\\": "src/" }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "WebhookProof\\Tests\\": "tests/",
+            "Workbench\\App\\": "workbench/app/"
+        }
+    },
+    "scripts": {
+        "test": "phpunit",
+        "analyse": "phpstan analyse --memory-limit=1G",
+        "format": "pint",
+        "check": ["pint --test", "@analyse", "@test"]
+    },
+    "extra": {
+        "laravel": {
+            "providers": ["WebhookProof\\WebhookProofServiceProvider"]
+        }
+    },
+    "config": {
+        "sort-packages": true
+    },
+    "minimum-stability": "stable"
+}
