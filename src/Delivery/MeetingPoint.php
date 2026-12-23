@@ -12,8 +12,9 @@ namespace WebhookProof\Delivery;
  *
  * - together: before every write all processes wait for each other. All of them
  *   have asked "is this event new?" before any of them writes.
- * - one by one: all processes wait before their first write, and then finish in
- *   turn. The later ones act on an old answer, but read a fresh balance.
+ * - one by one: every process stops at its own query, before the first write or
+ *   a little earlier, and then they finish in turn. The later ones act on old
+ *   answers, but read a fresh balance.
  *
  * If a handler is safe because of a lock, the others never arrive, so the
  * waiting ends after a time limit. Processes see each other through small
@@ -30,30 +31,32 @@ final class MeetingPoint
 
     /**
      * @param  int|null  $turn  0 for the first process in "one by one", null for "together"
+     * @param  int  $stopBeforeQuery  where this process stops in "one by one"
      */
     public function __construct(
         private readonly string $folder,
         private readonly int $workers,
         private readonly int $waitMilliseconds,
         private readonly ?int $turn = null,
+        private readonly int $stopBeforeQuery = 1,
     ) {
         $this->secondsLeft = self::LONGEST_TOTAL_WAIT * $waitMilliseconds / 1000;
     }
 
-    public function arrive(): void
+    /**
+     * @param  int  $number  1 for the first query of the handler
+     */
+    public function beforeQuery(int $number, bool $isWrite): void
     {
-        $this->place++;
+        if ($this->turn === null) {
+            if ($isWrite) {
+                $this->waitForEverybody();
+            }
 
-        if ($this->turn !== null && $this->place > 1) {
             return;
         }
 
-        $this->leaveMark("place-{$this->place}");
-        $everybodyIsHere = $this->waitUntil(
-            fn (): bool => $this->count("place-{$this->place}") + $this->count('finished') >= $this->workers,
-        );
-
-        if ($this->turn !== null && $everybodyIsHere) {
+        if ($number === $this->stopBeforeQuery && $this->waitForEverybody()) {
             $this->waitUntil(fn (): bool => $this->count('finished') >= $this->turn);
         }
     }
@@ -64,6 +67,16 @@ final class MeetingPoint
     public function finish(): void
     {
         $this->leaveMark('finished');
+    }
+
+    private function waitForEverybody(): bool
+    {
+        $this->place++;
+        $this->leaveMark("place-{$this->place}");
+
+        return $this->waitUntil(
+            fn (): bool => $this->count("place-{$this->place}") + $this->count('finished') >= $this->workers,
+        );
     }
 
     /**

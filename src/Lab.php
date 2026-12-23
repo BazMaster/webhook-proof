@@ -150,7 +150,7 @@ final class Lab
 
         try {
             $outcomes = $this->workers->send(array_map(
-                fn (int $i): WorkerJob => $oneByOne ? $job->withTurn($i) : $job,
+                fn (int $i): WorkerJob => $oneByOne ? $job->withTurn($i, $this->stopBeforeQuery($i)) : $job,
                 range(0, $workers - 1),
             ));
         } catch (ProcessTimedOutException) {
@@ -162,6 +162,18 @@ final class Lab
         }
 
         return $outcomes;
+    }
+
+    /**
+     * The first two processes stop before their first write, when they have
+     * read everything. The next ones stop one read earlier each, because the
+     * dangerous moment can also be between two reads.
+     */
+    private function stopBeforeQuery(int $turn): int
+    {
+        $firstWrite = $this->expectedOfMainEvent->readsBeforeFirstWrite + 1;
+
+        return max(1, $firstWrite - max(0, $turn - 1));
     }
 
     /**
@@ -245,7 +257,7 @@ final class Lab
      */
     private function learn(array $indexes): Expected
     {
-        [$first, $stripeWrites, $writeCount] = $this->deliverNormally($indexes);
+        [$first, $stripeWrites, $writeCount, $readsBeforeFirstWrite] = $this->deliverNormally($indexes);
 
         if (! $this->comparator->hasChanges($this->start, $first) && $stripeWrites === []) {
             throw new CannotProve(
@@ -264,25 +276,28 @@ final class Lab
             Noise::between($this->start, $first, $second),
             $stripeWrites,
             $writeCount,
+            $readsBeforeFirstWrite,
         );
     }
 
     /**
      * @param  list<int>  $indexes
-     * @return array{Snapshot, list<string>, int}
+     * @return array{Snapshot, list<string>, int, int} state, calls to Stripe, writes, reads before the first write
      */
     private function deliverNormally(array $indexes): array
     {
         $this->reset();
         $events = $this->allEvents();
         $writeCount = 0;
+        $readsBeforeFirstWrite = 0;
 
         foreach ($indexes as $index) {
             $outcome = $this->mustAccept($events[$index]);
             $writeCount += count($outcome->writes);
+            $readsBeforeFirstWrite = $outcome->readsBeforeFirstWrite;
         }
 
-        return [$this->database->snapshot(), $this->stripeWrites, $writeCount];
+        return [$this->database->snapshot(), $this->stripeWrites, $writeCount, $readsBeforeFirstWrite];
     }
 
     private function mustAccept(WebhookEvent $event): Outcome

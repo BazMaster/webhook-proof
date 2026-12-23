@@ -73,7 +73,7 @@ final class ProofCommandTest extends TestCase
     {
         preg_match_all('/^## (.+)$/m', (string) file_get_contents(dirname(__DIR__, 2).'/docs/fixes.md'), $headings);
 
-        foreach (['Duplicate delivery', 'Same object, new event id', 'Concurrent duplicates', 'Out of order', 'Retry after failure', 'Other databases'] as $heading) {
+        foreach (['Duplicate delivery', 'Same object, new event id', 'Concurrent duplicates', 'Out of order', 'Retry after failure', 'Other databases', 'Changing numbers'] as $heading) {
             $this->assertContains($heading, $headings[1]);
         }
     }

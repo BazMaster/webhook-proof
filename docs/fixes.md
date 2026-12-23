@@ -85,9 +85,17 @@ A call to another service cannot be rolled back with a transaction. Give it an [
 
 ## Other databases
 
-**What happened.** The handler also writes to another database connection. Webhook Proof compares only the default one.
+**What happened.** The handler, or `given()`, also writes to another database. Webhook Proof compares and restores only the default one, so the new rows are still there.
 
-**What to do.** Check that connection by hand. A transaction on one connection does not cover another one, so a crash between them can leave half of the work.
+**What to do.** Check that database by hand and remove the rows. A transaction on one connection does not cover another one, so a crash between them can leave half of the work.
+
+## Changing numbers
+
+**What happened.** The same event was handled twice from the same start, and a number in an existing row was different each time. Webhook Proof cannot say which one is right, so it does not compare this column.
+
+**Why it matters.** If the column is a balance or a counter, the handler may depend on something that is kept between requests, such as a static property or a file.
+
+**What to do.** Find out why the number changes. If it is random on purpose, add the column to `ignoreColumns()`.
 
 ## The check itself could not run
 
@@ -99,6 +107,8 @@ These messages mean that nothing was proven. They are not a statement about your
 | was not accepted: HTTP 400, 401 or 403 | Add the config key of your signing secret to `secret_config_keys` |
 | was not accepted: HTTP 419 | Exclude the route from CSRF protection |
 | called the Stripe API | Give an example answer with `stripeAnswers()` |
+| sent a request to another service | Fake the service with `Http::fake()` in `given()`. Other processes do not know this fake, so also use `withoutConcurrency()` |
+| The PHP process was ended | Return a response instead of calling `exit()` or `die()` |
 | needs MySQL or PostgreSQL | Run the check on a real database, or accept the gap with `withoutConcurrency()` |
 | other processes cannot see rows of an open transaction | Use `DatabaseTruncation` or `DatabaseMigrations` instead of `RefreshDatabase` in this test |
 | not known to be local | If the server holds only test data, add it to `allowed_hosts` |

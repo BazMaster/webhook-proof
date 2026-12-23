@@ -22,7 +22,12 @@ Two events with the same content and different ids. Extra rows in tables that lo
 
 ## Concurrent duplicates
 
-Four processes start Laravel, connect to the database and wait. Then all of them handle the event at once. Before write number N, each process waits until the others also reach write number N or finish, for at most two seconds. So all processes have done their checks before any of them writes. With a correct lock the others cannot arrive, the waiting ends, and the result is right.
+Four processes start Laravel, connect to the database and wait. Then all of them handle the event at once, in two rounds.
+
+1. *Together.* Before write number N, each process waits until the others also reach write number N or finish. So all processes have done their checks before any of them writes.
+2. *One by one.* Two processes stop before their first write, and the others one and two reads earlier. Then they finish in turn. This finds `balance = balance + 20`, which gives the right total by accident when all processes read the balance together.
+
+Each wait ends after two seconds. With a correct lock the others cannot arrive, the waiting ends, and the result is right.
 
 If some processes answer with an error, for example because of a unique index, the event is delivered once more, as the sender would do.
 
@@ -37,6 +42,8 @@ The expected result is the state after all events in their normal order. The ord
 ## Retry after failure
 
 The handler is stopped before its first write, the event is delivered again until it is accepted (at most three times), and the result is compared. Then the same before the second write, and so on. Open transactions are rolled back, as a database does when a connection is lost.
+
+If the stop happens inside a queued job, a difference is "check this", because a real queue may try the job again.
 
 If the handler answers 2xx although it was stopped, there is no second delivery, because a real sender would not make one.
 

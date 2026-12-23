@@ -91,6 +91,11 @@ final class SafetyTest extends TestCase
     public function test_a_remote_read_server_is_refused(): void
     {
         $name = DB::getDefaultConnection();
+
+        if ($name === 'sqlite') {
+            $this->markTestSkipped('SQLite has no servers.');
+        }
+
         config(["database.connections.{$name}.read" => ['host' => ['db.example.com']]]);
 
         $this->expectException(UnsafeEnvironment::class);

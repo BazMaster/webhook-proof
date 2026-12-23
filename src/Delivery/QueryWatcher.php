@@ -47,6 +47,10 @@ final class QueryWatcher
 
     private bool $failureInQueuedJob = false;
 
+    private int $queries = 0;
+
+    private ?int $readsBeforeFirstWrite = null;
+
     /** @var list<string> */
     private array $writes = [];
 
@@ -114,6 +118,8 @@ final class QueryWatcher
         $this->failBeforeWrite = $failBeforeWrite;
         $this->meetingPoint = $meetingPoint;
         $this->writes = [];
+        $this->queries = 0;
+        $this->readsBeforeFirstWrite = null;
         $this->failureInjected = false;
         $this->failureInQueuedJob = false;
     }
@@ -129,6 +135,11 @@ final class QueryWatcher
     public function writes(): array
     {
         return $this->writes;
+    }
+
+    public function readsBeforeFirstWrite(): int
+    {
+        return $this->readsBeforeFirstWrite ?? 0;
     }
 
     /**
@@ -190,6 +201,8 @@ final class QueryWatcher
     private function beforeQuery(string $query, Connection $connection): void
     {
         if (preg_match(self::WRITE, $query, $match) !== 1) {
+            $this->countQuery($connection, isWrite: false);
+
             return;
         }
 
@@ -212,6 +225,7 @@ final class QueryWatcher
             return;
         }
 
+        $this->readsBeforeFirstWrite ??= $this->queries;
         $this->writes[] = $write;
 
         if (count($this->writes) === $this->failBeforeWrite) {
@@ -221,7 +235,15 @@ final class QueryWatcher
             throw new SimulatedFailure("Webhook Proof stopped the handler before \"{$write}\".");
         }
 
-        $this->meetingPoint?->arrive();
+        $this->countQuery($connection, isWrite: true);
+    }
+
+    private function countQuery(Connection $connection, bool $isWrite): void
+    {
+        if ($this->delivering && $connection->getName() === $this->main?->getName()) {
+            $this->queries++;
+            $this->meetingPoint?->beforeQuery($this->queries, $isWrite);
+        }
     }
 
     private function isMainSchema(string $schema, Connection $connection): bool
