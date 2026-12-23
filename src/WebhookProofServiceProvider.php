@@ -6,11 +6,12 @@ namespace WebhookProof;
 
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Database\Events\ConnectionEstablished;
+use Illuminate\Http\Client\Events\RequestSending;
+use Illuminate\Http\Client\Events\ResponseReceived;
 use Illuminate\Support\ServiceProvider;
 use WebhookProof\Console\ProofCommand;
 use WebhookProof\Console\WorkerCommand;
 use WebhookProof\Delivery\QueryWatcher;
-use WebhookProof\Safety\EnvironmentGuard;
 
 final class WebhookProofServiceProvider extends ServiceProvider
 {
@@ -31,13 +32,21 @@ final class WebhookProofServiceProvider extends ServiceProvider
         $this->commands([ProofCommand::class, WorkerCommand::class]);
 
         // A handler may open another connection during a check.
-        $this->app->make(Dispatcher::class)->listen(function (ConnectionEstablished $event): void {
+        $events = $this->app->make(Dispatcher::class);
+        $events->listen(function (ConnectionEstablished $event): void {
             $watcher = $this->app->make(QueryWatcher::class);
 
-            if ($watcher->isActive()) {
-                $this->app->make(EnvironmentGuard::class)->checkDatabase($event->connection);
+            if ($watcher->isChecking()) {
                 $watcher->watch($event->connection);
             }
+        });
+
+        // A request that is sent but gets no response was blocked.
+        $events->listen(function (RequestSending $event): void {
+            $this->app->make(Sandbox\Sandbox::class)->httpRequestStarted($event->request->method().' '.$event->request->url());
+        });
+        $events->listen(function (ResponseReceived $event): void {
+            $this->app->make(Sandbox\Sandbox::class)->httpRequestFinished($event->request->method().' '.$event->request->url());
         });
 
         $this->publishes([

@@ -35,3 +35,5 @@ WebhookProof::define('plain', fn (): Proof => WebhookProof::route(
 )->given(function () use ($order): void {
     $order(); // The returned fields belong to Stripe, so they are not used here.
 }));
+
+WebhookProof::define('exit', fn (): Proof => WebhookProof::stripe('invoice.paid')->at('/collection/wrong-exit')->given($order));

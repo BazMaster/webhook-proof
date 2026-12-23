@@ -7,12 +7,14 @@ namespace WebhookProof\Console;
 use Illuminate\Console\Command;
 use InvalidArgumentException;
 use Symfony\Component\Console\Formatter\OutputFormatter;
+use Throwable;
 use WebhookProof\Definitions;
 use WebhookProof\Exceptions\CannotProve;
 use WebhookProof\Exceptions\UnsafeEnvironment;
 use WebhookProof\Proof;
 use WebhookProof\Report\Report;
 use WebhookProof\Report\Status;
+use WebhookProof\Safety\EnvironmentGuard;
 use WebhookProof\WebhookProof;
 
 final class ProofCommand extends Command
@@ -29,9 +31,13 @@ final class ProofCommand extends Command
 
     protected $description = 'Find out if a webhook handler charges or credits a customer twice';
 
-    public function handle(Definitions $definitions): int
+    public function handle(Definitions $definitions, EnvironmentGuard $guard): int
     {
+        // Ctrl+C ends PHP in the normal way, so that the database is restored.
+        $this->trap(fn (): array => [SIGINT, SIGTERM], fn () => exit(self::NOT_PROVEN));
+
         try {
+            $guard->checkEnvironment();
             $proof = $this->proof($definitions);
             $report = $proof->run(function (string $scenario): void {
                 if ($this->output->isVerbose()) {
@@ -44,6 +50,12 @@ final class ProofCommand extends Command
             return self::NOT_PROVEN;
         } catch (CannotProve|InvalidArgumentException $exception) {
             $this->components->error('Not proven. '.$exception->getMessage());
+
+            return self::NOT_PROVEN;
+        } catch (Throwable $exception) {
+            // Most often an error in the given() callback.
+            $this->components->error('Not proven. '.class_basename($exception).': '.$exception->getMessage()
+                ." ({$exception->getFile()}:{$exception->getLine()})");
 
             return self::NOT_PROVEN;
         }
@@ -110,6 +122,11 @@ final class ProofCommand extends Command
             if ($report->fixUrl($scenario) !== null) {
                 $this->line('  '.str_repeat(' ', 28)." <fg=gray>How to fix: {$report->fixUrl($scenario)}</>");
             }
+        }
+
+        if ($report->notCompared !== []) {
+            $this->newLine();
+            $this->line('  <fg=gray>'.OutputFormatter::escape($report->notComparedText()).'</>');
         }
 
         $this->newLine();

@@ -27,12 +27,17 @@ final readonly class Noise
 
     /**
      * @param  array<string, array<string, bool>>  $columns  table => column => is it a time?
+     * @param  array<string, array<string, true>>  $numbers  columns of older rows that hold a different number every time
      */
-    private function __construct(private array $columns) {}
+    private function __construct(
+        private array $columns,
+        private array $numbers,
+    ) {}
 
     public static function between(Snapshot $start, Snapshot $first, Snapshot $second): self
     {
         $columns = [];
+        $numbers = [];
 
         foreach (array_keys($first->tables) as $table) {
             $new = $first->newRows($table, $start);
@@ -51,6 +56,8 @@ final readonly class Noise
                 $pairs[] = [$first->rows($table)[$key] ?? [], $second->rows($table)[$key] ?? []];
             }
 
+            $oldRows = count($pairs);
+
             foreach (array_keys(reset($new) ?: []) as $column) {
                 $values = array_column($new, $column);
                 $valuesAgain = array_column($newAgain, $column);
@@ -62,18 +69,44 @@ final readonly class Noise
                 }
             }
 
-            foreach ($pairs as [$row, $rowAgain]) {
+            foreach ($pairs as $i => [$row, $rowAgain]) {
                 foreach ($row as $column => $value) {
                     $valueAgain = $rowAgain[$column] ?? null;
 
                     if ($value !== $valueAgain) {
                         $columns[$table][$column] = ($columns[$table][$column] ?? true) && self::isClock($value, $valueAgain);
+
+                        if ($i < $oldRows && is_numeric($value) && ! $columns[$table][$column] && ! str_ends_with($column, '_id')) {
+                            $numbers[$table][$column] = true;
+                        }
                     }
                 }
             }
         }
 
-        return new self($columns);
+        return new self($columns, $numbers);
+    }
+
+    /**
+     * Columns that cannot be compared: table => list of columns.
+     *
+     * @return array<string, list<string>>
+     */
+    public function uncomparable(): array
+    {
+        return array_map(
+            fn (array $columns): array => array_keys(array_filter($columns, fn (bool $isTime): bool => ! $isTime)),
+            $this->columns,
+        );
+    }
+
+    /**
+     * A random token is normal, but a balance or a counter that is different
+     * after the same event is suspicious.
+     */
+    public function isSuspicious(string $table, string $column): bool
+    {
+        return isset($this->numbers[$table][$column]);
     }
 
     public function sameValue(string $table, string $column, mixed $expected, mixed $actual): bool

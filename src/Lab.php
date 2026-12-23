@@ -17,9 +17,9 @@ use WebhookProof\Delivery\Request;
 use WebhookProof\Delivery\WorkerJob;
 use WebhookProof\Delivery\WorkerPool;
 use WebhookProof\Exceptions\CannotProve;
+use WebhookProof\Exceptions\UnsafeEnvironment;
 use WebhookProof\Providers\Provider;
 use WebhookProof\Providers\WebhookEvent;
-use WebhookProof\Sandbox\FakeStripeApi;
 use WebhookProof\Sandbox\Sandbox;
 use WebhookProof\Sandbox\SandboxSettings;
 use WebhookProof\Snapshot\Database;
@@ -42,6 +42,9 @@ final class Lab
 
     /** @var list<string> */
     private array $stripeWrites = [];
+
+    /** @var list<string> */
+    private array $foreignWrites = [];
 
     /**
      * @param  list<array{type: string, values: array<string, mixed>}>  $events  in their normal order
@@ -90,7 +93,7 @@ final class Lab
 
         // The events happened one minute apart, and the last one happened now.
         return array_map(
-            fn (array $event, int $i): WebhookEvent => $this->provider->event($event['type'], $event['values'], time() - 60 * ($count - 1 - $i)),
+            fn (array $event, int $i): WebhookEvent => $this->provider->event($event['type'], $event['values'], Carbon::now()->getTimestamp() - 60 * ($count - 1 - $i)),
             $this->events,
             array_keys($this->events),
         );
@@ -104,7 +107,11 @@ final class Lab
     public function deliver(WebhookEvent $event, ?int $failBeforeWrite = null): Outcome
     {
         $outcome = $this->courier->deliver($this->request($event), $this->connection, $failBeforeWrite);
-        $this->stripeWrites = [...$this->stripeWrites, ...$outcome->stripeWrites];
+        $this->remember($outcome);
+
+        if ($outcome->blockedCalls !== []) {
+            throw new CannotProve($outcome->blockedCalls[0]);
+        }
 
         return $outcome;
     }
@@ -119,9 +126,10 @@ final class Lab
     }
 
     /**
+     * @param  bool  $oneByOne  let the processes finish in turn after all of them have started
      * @return list<Outcome>
      */
-    public function deliverTogether(WebhookEvent $event, int $workers): array
+    public function deliverTogether(WebhookEvent $event, int $workers, bool $oneByOne): array
     {
         $workers = max(2, $workers);
         $config = $this->connection->getConfig();
@@ -138,13 +146,16 @@ final class Lab
         );
 
         try {
-            $outcomes = $this->workers->send($job, $workers);
+            $outcomes = $this->workers->send(array_map(
+                fn (int $i): WorkerJob => $oneByOne ? $job->withTurn($i) : $job,
+                range(0, $workers - 1),
+            ));
         } catch (ProcessTimedOutException) {
             throw new CannotProve('The worker processes did not finish in time. The handler may wait for a lock that is never released.');
         }
 
         foreach ($outcomes as $outcome) {
-            $this->stripeWrites = [...$this->stripeWrites, ...$outcome->stripeWrites];
+            $this->remember($outcome);
         }
 
         return $outcomes;
@@ -193,6 +204,24 @@ final class Lab
     }
 
     /**
+     * Writes to databases that are not compared, in all scenarios.
+     *
+     * @return list<string>
+     */
+    public function foreignWrites(): array
+    {
+        return array_values(array_unique($this->foreignWrites));
+    }
+
+    /**
+     * @return array{numbers: list<string>, others: list<string>}
+     */
+    public function uncomparable(): array
+    {
+        return $this->comparator->uncomparable($this->expectedOfMainEvent()->noise);
+    }
+
+    /**
      * How the data differs from the expected result right now.
      *
      * @return list<Difference>
@@ -210,7 +239,7 @@ final class Lab
      */
     private function learn(array $indexes): Expected
     {
-        [$first, $stripeWrites, $foreignWrites, $writeCount] = $this->deliverNormally($indexes);
+        [$first, $stripeWrites, $writeCount] = $this->deliverNormally($indexes);
 
         if (! $this->comparator->hasChanges($this->start, $first) && $stripeWrites === []) {
             throw new CannotProve(
@@ -228,38 +257,31 @@ final class Lab
             $first,
             Noise::between($this->start, $first, $second),
             $stripeWrites,
-            $foreignWrites,
             $writeCount,
         );
     }
 
     /**
      * @param  list<int>  $indexes
-     * @return array{Snapshot, list<string>, list<string>, int}
+     * @return array{Snapshot, list<string>, int}
      */
     private function deliverNormally(array $indexes): array
     {
         $this->reset();
         $events = $this->allEvents();
-        $foreignWrites = [];
         $writeCount = 0;
 
         foreach ($indexes as $index) {
             $outcome = $this->mustAccept($events[$index]);
-            $foreignWrites = [...$foreignWrites, ...$outcome->foreignWrites];
             $writeCount += count($outcome->writes);
         }
 
-        return [$this->database->snapshot(), $this->stripeWrites, $foreignWrites, $writeCount];
+        return [$this->database->snapshot(), $this->stripeWrites, $writeCount];
     }
 
     private function mustAccept(WebhookEvent $event): Outcome
     {
         $outcome = $this->deliver($event);
-
-        if ($outcome->blockedCalls !== []) {
-            throw new CannotProve(FakeStripeApi::explain($outcome->blockedCalls[0]));
-        }
 
         if ($outcome->accepted() && $outcome->error === null) {
             return $outcome;
@@ -272,6 +294,16 @@ final class Lab
         };
 
         throw new CannotProve("One normal \"{$event->type}\" event was not accepted: {$outcome->describe()}.{$hint}");
+    }
+
+    private function remember(Outcome $outcome): void
+    {
+        if ($outcome->refusal !== null) {
+            throw new UnsafeEnvironment($outcome->refusal);
+        }
+
+        $this->stripeWrites = [...$this->stripeWrites, ...$outcome->stripeWrites];
+        $this->foreignWrites = [...$this->foreignWrites, ...$outcome->foreignWrites];
     }
 
     private function request(WebhookEvent $event): Request

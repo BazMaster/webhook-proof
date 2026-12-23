@@ -84,6 +84,43 @@ final class DatabaseRestoreTest extends TestCase
         $this->assertTrue($database->snapshot()->sameAs($snapshot));
     }
 
+    public function test_it_restores_unique_values_that_were_swapped(): void
+    {
+        DB::table('accounts')->insert([['id' => 1, 'stripe_id' => 'a'], ['id' => 2, 'stripe_id' => 'b']]);
+        $database = new Database(DB::connection());
+        $snapshot = $database->snapshot();
+
+        DB::table('accounts')->where('id', 1)->update(['stripe_id' => 'x']);
+        DB::table('accounts')->where('id', 2)->update(['stripe_id' => 'a']);
+        DB::table('accounts')->where('id', 1)->update(['stripe_id' => 'b']);
+        $database->restore($snapshot);
+
+        $this->assertSame([1 => 'a', 2 => 'b'], DB::table('accounts')->orderBy('id')->pluck('stripe_id', 'id')->all());
+    }
+
+    public function test_it_restores_identity_columns_of_postgresql(): void
+    {
+        if (DB::getDriverName() !== 'pgsql') {
+            $this->markTestSkipped('Only PostgreSQL has them.');
+        }
+
+        DB::statement('create table counters (id bigint generated always as identity primary key, name text)');
+
+        try {
+            DB::table('counters')->insert([['name' => 'one'], ['name' => 'two']]);
+            $database = new Database(DB::connection());
+            $snapshot = $database->snapshot();
+
+            DB::table('counters')->where('name', 'one')->update(['name' => 'changed']);
+            DB::table('counters')->where('name', 'two')->delete();
+            $database->restore($snapshot);
+
+            $this->assertSame([1 => 'one', 2 => 'two'], DB::table('counters')->orderBy('id')->pluck('name', 'id')->all());
+        } finally {
+            DB::statement('drop table counters');
+        }
+    }
+
     public function test_it_refuses_big_tables(): void
     {
         DB::table('folders')->insert([['name' => 'a'], ['name' => 'b'], ['name' => 'c']]);

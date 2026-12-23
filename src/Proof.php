@@ -13,13 +13,16 @@ use WebhookProof\Adapters\RouteFinder;
 use WebhookProof\Comparison\Comparator;
 use WebhookProof\Comparison\TableRules;
 use WebhookProof\Delivery\Courier;
+use WebhookProof\Delivery\QueryWatcher;
 use WebhookProof\Delivery\WorkerPool;
 use WebhookProof\Exceptions\CannotProve;
+use WebhookProof\Exceptions\UnsafeEnvironment;
 use WebhookProof\Providers\Provider;
 use WebhookProof\Providers\StripeExamples;
 use WebhookProof\Report\Report;
 use WebhookProof\Report\Result;
 use WebhookProof\Report\Status;
+use WebhookProof\Safety\Cleanup;
 use WebhookProof\Safety\EnvironmentGuard;
 use WebhookProof\Sandbox\Sandbox;
 use WebhookProof\Sandbox\SandboxSettings;
@@ -232,12 +235,35 @@ final class Proof
         $maxRows = $config->get('webhook-proof.max_rows_per_table', 10_000);
         $database = new Database($connection, $maxRows);
         $original = $database->snapshot();
+        $watcher = $this->app->make(QueryWatcher::class);
+        $openTransactions = $connection->transactionLevel();
         $sandbox = $this->app->make(Sandbox::class);
         $settings = new SandboxSettings($this->secrets($adapter->secretKeys($route)), $this->stripeAnswers);
 
+        $cleanup = new Cleanup(function () use ($sandbox, $watcher, $connection, $openTransactions, $database, $original): void {
+            $watcher->endCheck();
+
+            try {
+                $sandbox->leave();
+            } finally {
+                if ($connection->transactionLevel() > $openTransactions) {
+                    $connection->rollBack($openTransactions);
+                }
+
+                $database->restore($original);
+            }
+        });
+
         try {
-            $given = $this->given === null ? null : ($this->given)();
+            $watcher->beginCheck($connection);
             $sandbox->enter($settings);
+            $sandbox->useEmptyCache();
+            $given = $this->given === null ? null : ($this->given)();
+            $foreignWrites = $watcher->takeForeignWrites();
+
+            if ($watcher->refusal() !== null) {
+                throw new UnsafeEnvironment($watcher->refusal());
+            }
 
             /** @var array{tables?: list<string>, columns?: list<string>} $ignore */
             $ignore = (array) $config->get('webhook-proof.ignore', []);
@@ -259,10 +285,23 @@ final class Proof
                 $this->number('race_wait_milliseconds', 2000),
             );
 
-            return new Report("{$this->type} → {$path}", $this->runScenarios($lab, $onScenario));
+            $results = $this->runScenarios($lab, $onScenario);
+            $foreignWrites = array_unique([...$foreignWrites, ...$lab->foreignWrites()]);
+            $uncomparable = $lab->uncomparable();
+
+            if ($foreignWrites !== []) {
+                $results['other databases'] = Result::check('not compared and not restored: '.implode(', ', $foreignWrites));
+            }
+
+            if ($uncomparable['numbers'] !== []) {
+                $results['changing numbers'] = Result::check(
+                    'not compared, because the same event gave different values: '.implode(', ', $uncomparable['numbers']),
+                );
+            }
+
+            return new Report("{$this->type} → {$path}", $results, $uncomparable['others']);
         } finally {
-            $sandbox->leave();
-            $database->restore($original);
+            $cleanup->run();
         }
     }
 
@@ -273,7 +312,6 @@ final class Proof
     private function runScenarios(Lab $lab, ?Closure $onScenario): array
     {
         $results = [];
-        $foreignWrites = $lab->expectedOfMainEvent()->foreignWrites;
 
         foreach ($this->scenarios() as $scenario) {
             $name = $scenario->name();
@@ -289,10 +327,6 @@ final class Proof
             }
 
             $results[$name] = $scenario->run($lab);
-        }
-
-        if ($foreignWrites !== []) {
-            $results['other databases'] = Result::check('not compared: '.implode(', ', array_unique($foreignWrites)));
         }
 
         return $results;

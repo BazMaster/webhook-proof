@@ -24,10 +24,15 @@ final class Database
 
     public function snapshot(): Snapshot
     {
+        return $this->readAll($this->maxRowsPerTable);
+    }
+
+    private function readAll(?int $maxRows): Snapshot
+    {
         $rows = [];
 
         foreach ($this->tables() as $table) {
-            $rows[$table->name] = $this->read($table);
+            $rows[$table->name] = $this->read($table, $maxRows);
         }
 
         return new Snapshot($rows);
@@ -38,33 +43,43 @@ final class Database
      *
      * Foreign keys decide in which order rows can be written. Instead of
      * working out that order, each pass does what is possible, and passes are
-     * repeated until nothing is left or no progress is made.
+     * repeated until nothing is left or no progress is made. Rows that cannot be
+     * updated, because they have swapped a unique value, are deleted and written again.
+     *
+     * The row limit does not count here: whatever was added must be removed.
      */
     public function restore(Snapshot $target): void
     {
-        $current = $this->snapshot();
+        $current = $this->readAll(null);
+        $replaceRows = false;
 
         while (! $current->sameAs($target)) {
             $error = null;
 
             foreach ($this->tables() as $table) {
-                $error = $this->restoreTable($table, $current, $target) ?? $error;
+                $error = $this->restoreTable($table, $current, $target, $replaceRows) ?? $error;
             }
 
             $previous = $current;
-            $current = $this->snapshot();
+            $current = $this->readAll(null);
 
-            if ($current->sameAs($previous)) {
+            if (! $current->sameAs($previous)) {
+                continue;
+            }
+
+            if ($replaceRows) {
                 throw new CannotProve(
                     'Webhook Proof could not restore the database, so it now contains rows from the check. '
                     .'Recreate it, for example with "php artisan migrate:fresh". '
                     .($error?->getMessage() ?? '')
                 );
             }
+
+            $replaceRows = true;
         }
     }
 
-    private function restoreTable(Table $table, Snapshot $current, Snapshot $target): ?QueryException
+    private function restoreTable(Table $table, Snapshot $current, Snapshot $target, bool $replaceRows): ?QueryException
     {
         $now = $current->rows($table->name);
         $wanted = $target->rows($table->name);
@@ -75,7 +90,7 @@ final class Database
                 $this->query($table)->delete();
 
                 foreach ($wanted as $row) {
-                    $this->query($table)->insert($this->writable($table, $row));
+                    $this->insert($table, $row);
                 }
             });
         }
@@ -86,9 +101,11 @@ final class Database
 
         foreach ($wanted as $key => $row) {
             if (! isset($now[$key])) {
-                $error = $this->attempt(fn () => $this->query($table)->insert($this->writable($table, $row))) ?? $error;
+                $error = $this->attempt(fn () => $this->insert($table, $row)) ?? $error;
             } elseif ($now[$key] !== $row) {
-                $error = $this->attempt(fn () => $this->whereRow($table, $row)->update($this->writable($table, $row))) ?? $error;
+                $error = $this->attempt(fn () => $replaceRows
+                    ? $this->whereRow($table, $row)->delete()
+                    : $this->update($table, $row)) ?? $error;
             }
         }
 
@@ -115,13 +132,14 @@ final class Database
     /**
      * @return array<string, array<string, mixed>>
      */
-    private function read(Table $table): array
+    private function read(Table $table, ?int $maxRows): array
     {
-        $records = $this->query($table)->useWritePdo()->limit($this->maxRowsPerTable + 1)->get();
+        $query = $this->query($table)->useWritePdo();
+        $records = $maxRows === null ? $query->get() : $query->limit($maxRows + 1)->get();
 
-        if ($records->count() > $this->maxRowsPerTable) {
+        if ($maxRows !== null && $records->count() > $maxRows) {
             throw new CannotProve(
-                "The table \"{$table->name}\" has more than {$this->maxRowsPerTable} rows. Run the check on a small test database, "
+                "The table \"{$table->name}\" has more than {$maxRows} rows. Run the check on a small test database, "
                 .'for example with "--env=testing", or raise "max_rows_per_table" in config/webhook-proof.php.'
             );
         }
@@ -196,6 +214,36 @@ final class Database
     private function query(Table $table): Builder
     {
         return $this->connection->table($table->name);
+    }
+
+    /**
+     * @param  array<string, mixed>  $row
+     */
+    private function insert(Table $table, array $row): void
+    {
+        $values = $this->writable($table, $row);
+
+        if ($this->connection->getDriverName() !== 'pgsql') {
+            $this->query($table)->insert($values);
+
+            return;
+        }
+
+        // PostgreSQL needs this clause to accept a known value for "generated always as identity".
+        $query = $this->query($table);
+        $sql = $query->getGrammar()->compileInsert($query, [$values]);
+        $sql = (string) preg_replace('/\) values \(/', ') overriding system value values (', $sql, 1);
+        $this->connection->insert($sql, array_values($values));
+    }
+
+    /**
+     * @param  array<string, mixed>  $row
+     */
+    private function update(Table $table, array $row): void
+    {
+        $values = array_diff_key($this->writable($table, $row), array_flip($table->primaryKey));
+
+        $this->whereRow($table, $row)->update($values);
     }
 
     /**

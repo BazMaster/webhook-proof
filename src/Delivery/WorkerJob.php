@@ -25,7 +25,19 @@ final readonly class WorkerJob
         public int $workers,
         public int $waitMilliseconds,
         public ?string $frozenTime = null,
+        public ?int $turn = null,
     ) {}
+
+    /**
+     * The same job for the process that must finish as number $turn.
+     */
+    public function withTurn(int $turn): self
+    {
+        return new self(
+            $this->request, $this->settings, $this->cacheName, $this->connection, $this->connectionConfig,
+            $this->meetingFolder, $this->workers, $this->waitMilliseconds, $this->frozenTime, $turn,
+        );
+    }
 
     public function encode(): string
     {
