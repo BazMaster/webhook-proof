@@ -26,16 +26,17 @@ final readonly class WorkerJob
         public int $waitMilliseconds,
         public ?string $frozenTime = null,
         public ?int $turn = null,
+        public int $stopBeforeQuery = 1,
     ) {}
 
     /**
-     * The same job for the process that must finish as number $turn.
+     * The same job for a process that stops before one of its queries and finishes in its turn.
      */
-    public function withTurn(int $turn): self
+    public function withTurn(int $turn, int $stopBeforeQuery): self
     {
         return new self(
             $this->request, $this->settings, $this->cacheName, $this->connection, $this->connectionConfig,
-            $this->meetingFolder, $this->workers, $this->waitMilliseconds, $this->frozenTime, $turn,
+            $this->meetingFolder, $this->workers, $this->waitMilliseconds, $this->frozenTime, $turn, $stopBeforeQuery,
         );
     }
 

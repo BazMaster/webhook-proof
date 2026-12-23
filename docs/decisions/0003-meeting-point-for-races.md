@@ -8,8 +8,11 @@
 2. Sleep before each write. Better, but fails when a process is slower than the pause.
 3. Hold each process before write N until the others reach write N, finish, or two seconds pass.
 
-**Choice.** Option 3. All processes finish their reads ("is this event new?") before any of them writes, which is exactly the bad moment. A handler with a correct lock is not blamed: the others wait for the lock, the time ends, and the first process goes on.
+**Choice.** Option 3, and a second round, because the first one hides an error: when all processes also *read* the balance together, `balance = balance + 20` gives the right total by accident.
 
-The processes see each other through small files in a temporary folder. This works with every database and needs no extra service.
+- Together: before write N each process waits for the others. All have asked "is this event new?" before any of them writes.
+- One by one: two processes stop before their first write, the others one and two reads earlier. Then they finish in turn. The later ones act on old answers, but read a fresh balance.
 
-**Cost.** About two seconds for a correct handler. A race that needs another order, for example after the first write of only one process, can still be missed.
+A handler with a correct lock is not blamed: the others wait for the lock, the time ends, and the first process goes on. The processes see each other through small files in a temporary folder.
+
+**Cost.** Several seconds for a handler with a lock. More than 4 processes or a dangerous moment much earlier than the first write can still be missed.

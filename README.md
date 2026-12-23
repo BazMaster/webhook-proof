@@ -3,24 +3,28 @@
 Find out if your Laravel webhook handler charges customers twice. One command.
 
 ```
-$ php artisan webhook:proof stripe
+$ php artisan webhook:proof broken
 
-  invoice.paid → /stripe/webhook
+  invoice.paid → /broken/webhook
 
   ✓ duplicate delivery         no extra changes
-  ✓ same object, new event id  no extra changes
+  ? same object, new event id  check this: accounts.balance: 2000 expected, got 4000
+                               credits: 1 expected, 2 created
   ✗ concurrent duplicates      accounts.balance: 2000 expected, got 8000
                                credits: 1 expected, 4 created
-                               How to fix: …/docs/fixes.md#concurrent-duplicates
+                               processed_events: 1 expected, 4 created
   ✗ out of order               charge.refunded → invoice.paid:
                                orders.status: "refunded" expected, got "paid"
-                               How to fix: …/docs/fixes.md#out-of-order
   ✗ retry after failure        stopped before "update orders":
+                               accounts.balance: 2000 expected, got 0
                                credits: 1 expected, 0 created
-                               How to fix: …/docs/fixes.md#retry-after-failure
+                               orders.status: "paid" expected, got "pending"
+                               orders.paid_at: "2026-12-23 21:21:58" expected, got null
 
   Not safe. Fix the failed scenarios and run the check again.
 ```
+
+This is the output for [a handler that looks careful](workbench/app/Http/BrokenHandler.php): it remembers events, and a simple duplicate test passes. The link "How to fix" under each problem is left out here.
 
 Payment services may send the same event twice, at the same moment, or in the wrong order. Normal tests send it once, so these errors are found in production: a customer is credited twice, or pays and gets nothing. Webhook Proof sends signed events to your real route in all of these ways and compares the database after each one. You write no assertions.
 
@@ -74,11 +78,11 @@ The concurrent scenario uses other PHP processes, and they cannot see rows insid
 |---|---|
 | duplicate delivery | The same event arrives twice |
 | same object, new event id | Two events with different ids describe one invoice |
-| concurrent duplicates | 4 PHP processes handle the same event at the same moment. They wait for each other before each write, so a race does not depend on luck |
+| concurrent duplicates | 4 PHP processes handle the same event at the same moment. They are held at the dangerous places, so finding a race does not depend on luck |
 | out of order | Events arrive in other orders, and an old one is repeated at the end. Needs a second event: `->followedBy()` or `->precededBy()` |
 | retry after failure | The handler is stopped before each of its writes in turn, and the event is delivered again |
 
-The expected result is learned from normal deliveries. Your handler runs twice from the same start, the second time with a clock that is one day ahead. Columns that differ (ids, random tokens) are not compared, and times may differ a little.
+The expected result is learned from normal deliveries. Your handler runs twice from the same start, the second time with a clock that is one day ahead. Columns that differ (ids, random tokens) are not compared and are listed in the report. Times may differ by up to 36 hours.
 
 | Sign | Meaning | Exit code |
 |---|---|---|
@@ -113,27 +117,29 @@ Options of the command: `--event`, `--url`, `--without-concurrency`, `--strict`.
 
 ## Is it safe to run?
 
-The command changes your database and then restores it, so it refuses to run when in doubt:
+The command changes your database and then restores the rows, so it refuses to run when in doubt:
 
 - only in the `testing` and `local` environments;
 - only on database hosts that are known to be local. Others must be added to `allowed_hosts`;
 - never if the name of the database or host looks like production or staging;
 - never if a live Stripe key is configured.
 
-During a check, jobs run at once, mail stays in memory, and requests made with the Stripe SDK or the Laravel HTTP client are blocked. Your signing secret is replaced with an invented one.
+During a check, jobs run at once, mail stays in memory, and requests made with the Stripe SDK or the Laravel HTTP client are blocked. This also applies to `given()`. Your signing secret is replaced with an invented one.
 
-A small test database is best: `php artisan webhook:proof stripe --env=testing`. Do not use the application or a queue worker on the same database during the check, because their changes would be undone. If the process is killed in the middle, test rows stay in the database.
+A small test database is best: `php artisan webhook:proof stripe --env=testing`. Do not use the application or a queue worker on the same database during the check, because their changes would be undone. Ctrl+C and `exit()` in a handler are fine, but if the process is killed (`kill -9`), test rows stay in the database.
 
 ## Limitations
 
 - **A green result does not prove that your handler is safe.** It means that these scenarios, with this event and these rows, showed no error.
-- Only the default database connection is compared. Writes to others are reported as "check this". Files, Redis data outside the Laravel cache, and calls made with other HTTP clients are not seen or blocked.
+- Only the default database connection is compared and restored. Writes to other databases are reported as "check this", and their rows stay.
+- Mail sent twice is not reported. Files, Redis data outside the Laravel cache, raw PDO queries, and requests made with other HTTP clients are not seen or blocked.
+- Auto-increment counters are not put back, and small keys of the check stay in a Redis cache.
 - A failure is an exception before a write, not a killed process. Code in `finally` still runs.
-- Queued jobs run inside the request. The retries and delays of a real queue are not imitated.
+- Queued jobs run inside the request. The retries and delays of a real queue are not imitated, so a stop inside a queued job is "check this", not a failure.
 - The example Stripe events are short and invented. They have the usual fields, not all fields.
-- Columns with random values are not compared, so an error in them is not found.
+- Columns with random values are not compared, so an error in them is not found. A time that is wrong by less than 36 hours is not found either, such as a one-day pass that is extended twice.
 - Every table is read into memory, up to 10 000 rows per table.
-- Handlers that build a class or a route only inside a test cannot run in other processes.
+- Routes, fakes and settings that exist only inside a test are unknown to the other processes, so the concurrent scenario cannot use them.
 - Stripe is the only payment service with built-in events.
 
 ## More

@@ -60,7 +60,7 @@ final class WorkerCommand extends Command
             return self::FAILURE;
         }
 
-        $meetingPoint = new MeetingPoint($job->meetingFolder, $job->workers, $job->waitMilliseconds, $job->turn);
+        $meetingPoint = new MeetingPoint($job->meetingFolder, $job->workers, $job->waitMilliseconds, $job->turn, $job->stopBeforeQuery);
         $outcome = $courier->deliver($job->request, $connection, meetingPoint: $meetingPoint);
         fwrite(STDOUT, "\n".WorkerPool::RESULT.base64_encode(serialize($outcome))."\n");
 

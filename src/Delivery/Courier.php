@@ -85,6 +85,7 @@ final readonly class Courier
             failureInjected: $this->watcher->failureInjected(),
             failureInQueuedJob: $this->watcher->failureInQueuedJob(),
             refusal: $this->watcher->refusal() ?? $this->unseenConnection(),
+            readsBeforeFirstWrite: $this->watcher->readsBeforeFirstWrite(),
         );
     }
 
