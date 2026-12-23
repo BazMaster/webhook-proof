@@ -12,9 +12,9 @@ namespace WebhookProof\Delivery;
  *
  * - together: before every write all processes wait for each other. All of them
  *   have asked "is this event new?" before any of them writes.
- * - one by one: every process stops before another query, and then they finish
- *   in turn. A later one has old answers to its first queries and fresh answers
- *   to the others, as if the other processes had run exactly in between.
+ * - one by one: one process is held before a chosen query, another one does all
+ *   of its work, and then the first goes on. It has old answers to its first
+ *   queries and fresh answers to the others.
  *
  * If a handler is safe because of a lock, the others never arrive, so the
  * waiting ends after a time limit. Processes see each other through small

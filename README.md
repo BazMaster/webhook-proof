@@ -136,7 +136,7 @@ A small test database is best: `php artisan webhook:proof stripe --env=testing`.
 - Auto-increment counters are not put back, and small keys of the check stay in a Redis cache.
 - A failure is an exception before a write, not a killed process. Code in `finally` still runs.
 - Queued jobs run inside the request. The retries and delays of a real queue are not imitated, so work that is missing after a stop inside a queued job is "check this", not a failure.
-- The concurrent scenario holds processes at up to 9 places between queries. In a handler with more than 10 queries, a race between two of the others can be missed.
+- The concurrent scenario holds a process before up to 9 of its queries. In a handler with more than 10 queries, a race between two of the others can be missed. So can a race that needs three or more processes in a special order.
 - The example Stripe events are short and invented. They have the usual fields, not all fields.
 - Columns with random values are not compared, so an error in them is not found. A time that is wrong by less than 36 hours is not found either, such as a one-day pass that is extended twice.
 - Every table is read into memory, up to 10 000 rows per table.

@@ -14,8 +14,8 @@ use WebhookProof\Report\Status;
  */
 final readonly class Concurrent implements Scenario
 {
-    /** Each round takes a few seconds. */
-    private const int MOST_ROUNDS = 3;
+    /** Each place needs new processes, which takes about a second. */
+    private const int MOST_PLACES = 9;
 
     public function __construct(private int $workers) {}
 
@@ -35,12 +35,12 @@ final readonly class Concurrent implements Scenario
         // Two ways to bring the processes together. See MeetingPoint.
         $worst = $this->round($lab, []);
 
-        foreach ($this->stopsForEachRound($lab->expectedOfMainEvent()->queryCount) as $stops) {
+        foreach ($this->places($lab->expectedOfMainEvent()->queryCount) as $place) {
             if ($worst->status === Status::Fail || $worst->status === Status::NotChecked) {
                 break;
             }
 
-            $result = $this->round($lab, $stops);
+            $result = $this->round($lab, [1, $place]);
             $worst = $result->status === Status::Pass ? $worst : $result;
         }
 
@@ -48,27 +48,24 @@ final readonly class Concurrent implements Scenario
     }
 
     /**
-     * The first process of a round stops before its first query, so it does
-     * all of its work while the others are held in the middle of theirs.
-     * The process that was held latest has the oldest answers and finishes next.
-     * If it were last, its old balance would overwrite the wrong total of the others.
+     * Before which queries a process is held: every query except the first, or
+     * evenly spread ones if there are many.
      *
-     * Together the rounds try every place, or evenly spread ones if there are many.
-     *
-     * @return list<list<int>>
+     * @return list<int>
      */
-    private function stopsForEachRound(int $queries): array
+    private function places(int $queries): array
     {
-        $places = $queries > 1 ? range(2, $queries) : [];
-        $heldWorkers = max(1, $this->workers - 1);
-        $most = self::MOST_ROUNDS * $heldWorkers;
-
-        if (count($places) > $most) {
-            $step = (count($places) - 1) / ($most - 1);
-            $places = array_map(fn (int $i): int => $places[(int) round($i * $step)], range(0, $most - 1));
+        if ($queries < 2) {
+            return [];
         }
 
-        return array_map(fn (array $stops): array => [1, ...array_reverse($stops)], array_chunk($places, $heldWorkers));
+        if ($queries - 1 <= self::MOST_PLACES) {
+            return range(2, $queries);
+        }
+
+        $step = ($queries - 2) / (self::MOST_PLACES - 1);
+
+        return array_map(fn (int $i): int => 2 + (int) round($i * $step), range(0, self::MOST_PLACES - 1));
     }
 
     /**

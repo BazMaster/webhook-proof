@@ -25,7 +25,7 @@ Two events with the same content and different ids. Extra rows in tables that lo
 Four processes start Laravel, connect to the database and wait. Then all of them handle the event at once, in two ways.
 
 1. *Together.* Before write number N, each process waits until the others also reach write number N or finish. So all processes have done their checks before any of them writes.
-2. *One by one.* One process does all of its work while the others are held, each before another query. Then the others finish in turn. This is repeated up to three times, so that a handler with up to 10 queries is tested at every place. This finds `balance = balance + 20`, which gives the right total by accident when all processes read the balance together.
+2. *One by one.* One process is held before its second query, another one does all of its work, and then the first goes on. This is repeated for each query, or for 9 of them if there are more than 10. This finds `balance = balance + 20`, which gives the right total by accident when all processes read the balance together.
 
 Each wait ends after two seconds. With a correct lock the others cannot arrive, the waiting ends, and the result is right.
 
