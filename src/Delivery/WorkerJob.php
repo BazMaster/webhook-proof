@@ -34,7 +34,7 @@ final readonly class WorkerJob
 
     public static function decode(string $line): self
     {
-        $job = unserialize(
+        $job = @unserialize(
             (string) base64_decode(trim($line), true),
             ['allowed_classes' => [self::class, Request::class, SandboxSettings::class]],
         );
