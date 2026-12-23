@@ -82,7 +82,7 @@ The concurrent scenario uses other PHP processes, and they cannot see rows insid
 | out of order | Events arrive in other orders, and an old one is repeated at the end. Needs a second event: `->followedBy()` or `->precededBy()` |
 | retry after failure | The handler is stopped before each of its writes in turn, and the event is delivered again |
 
-The expected result is learned from normal deliveries. Your handler runs twice from the same start, the second time with a clock that is one day ahead. Columns that differ (ids, random tokens) are not compared and are listed in the report. Times may differ by up to 36 hours.
+The expected result is learned from normal deliveries. Your handler runs twice from the same start, the second time with a clock that is one day ahead. Columns that differ (ids, random tokens) are not compared; the report lists them, except for ids. Times may differ by up to 36 hours.
 
 | Sign | Meaning | Exit code |
 |---|---|---|
@@ -126,7 +126,7 @@ The command changes your database and then restores the rows, so it refuses to r
 
 During a check, jobs run at once, mail stays in memory, and requests made with the Stripe SDK or the Laravel HTTP client are blocked. This also applies to `given()`. Your signing secret is replaced with an invented one.
 
-A small test database is best: `php artisan webhook:proof stripe --env=testing`. Do not use the application or a queue worker on the same database during the check, because their changes would be undone. The rows are also restored after `exit()` in a handler, but if you stop the process (Ctrl+C or `kill`), test rows may stay in the database.
+A small test database is best: `php artisan webhook:proof stripe --env=testing`. Do not use the application or a queue worker on the same database during the check, because their changes would be undone. The rows are also restored after `exit()` in a handler, and after Ctrl+C if PHP has the `pcntl` extension (Linux and macOS). After `kill -9`, or Ctrl+C on Windows, test rows stay in the database.
 
 ## Limitations
 
@@ -135,7 +135,8 @@ A small test database is best: `php artisan webhook:proof stripe --env=testing`.
 - Mail sent twice is not reported. Files, Redis data outside the Laravel cache, raw PDO queries, and requests made with other HTTP clients are not seen or blocked.
 - Auto-increment counters are not put back, and small keys of the check stay in a Redis cache.
 - A failure is an exception before a write, not a killed process. Code in `finally` still runs.
-- Queued jobs run inside the request. The retries and delays of a real queue are not imitated, so a stop inside a queued job is "check this", not a failure.
+- Queued jobs run inside the request. The retries and delays of a real queue are not imitated, so work that is missing after a stop inside a queued job is "check this", not a failure.
+- The concurrent scenario holds processes at up to 9 places between queries. In a handler with more than 10 queries, a race between two of the others can be missed.
 - The example Stripe events are short and invented. They have the usual fields, not all fields.
 - Columns with random values are not compared, so an error in them is not found. A time that is wrong by less than 36 hours is not found either, such as a one-day pass that is extended twice.
 - Every table is read into memory, up to 10 000 rows per table.

@@ -54,10 +54,14 @@ final readonly class RetryAfterFailure implements Scenario
 
             $differences = $lab->differences($expected);
 
-            // A real queue may try the job again, and that cannot be imitated here.
+            // A real queue may try the job again and do the rest of the work. That is not
+            // imitated here, but nothing can make up for work that was done twice.
             if ($outcome->failureInQueuedJob) {
                 $differences = array_map(
-                    fn (Difference $difference): Difference => new Difference($difference->message, certain: false),
+                    fn (Difference $difference): Difference => new Difference(
+                        $difference->message,
+                        certain: $difference->certain && $difference->tooMuch,
+                    ),
                     $differences,
                 );
             }
@@ -66,7 +70,7 @@ final readonly class RetryAfterFailure implements Scenario
                 $differences,
                 '',
                 "stopped before \"{$write}\""
-                    .($outcome->failureInQueuedJob ? ' in a queued job; this is wrong unless your queue tries the job again' : '')
+                    .($outcome->failureInQueuedJob ? ' in a queued job; missing work is wrong unless your queue tries the job again' : '')
                     .($swallowed ? ', but answered 2xx, so there is no retry' : ''),
             );
 

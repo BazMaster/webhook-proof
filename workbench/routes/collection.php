@@ -141,6 +141,70 @@ $handlers = [
         }
         DB::table('accounts')->increment('balance', 2000);
     },
+    // Every request is logged first, so the first write is not the dangerous one.
+    'wrong-log-first' => function (Request $r): void {
+        DB::table('webhook_calls')->insert(['name' => 'stripe', 'url' => '/']);
+
+        if (DB::table('processed_events')->where('stripe_id', $r->json('id'))->exists()) {
+            return;
+        }
+        DB::transaction(function () use ($r): void {
+            DB::table('processed_events')->insert(['stripe_id' => $r->json('id')]);
+            $balance = DB::table('accounts')->value('balance');
+            DB::table('accounts')->update(['balance' => $balance + 2000]);
+        });
+    },
+    // The balance is read early, long before the first write.
+    'wrong-many-reads' => function (Request $r): void {
+        if (DB::table('processed_events')->where('stripe_id', $r->json('id'))->exists()) {
+            return;
+        }
+        $balance = DB::table('accounts')->value('balance');
+        foreach (range(1, 4) as $_) {
+            DB::table('orders')->first();
+        }
+        DB::transaction(function () use ($r, $balance): void {
+            DB::table('processed_events')->insert(['stripe_id' => $r->json('id')]);
+            DB::table('accounts')->update(['balance' => $balance + 2000]);
+        });
+    },
+    // The job saves the money before the mark "done". It is locked, so only a second try pays twice.
+    'wrong-job-split' => function (): void {
+        PayJob::dispatch(false, true);
+    },
+
+    'correct-short-cache-lock' => fn () => Cache::lock('in_proof', 5)->block(30, function (): void {
+        DB::transaction(function (): void {
+            if (DB::table('orders')->value('status') === 'paid') {
+                return;
+            }
+            DB::table('processed_events')->insert(['stripe_id' => 'x']);
+            DB::table('orders')->update(['status' => 'paid']);
+            DB::table('accounts')->increment('balance', 2000);
+        });
+    }),
+    // A stale copy gets an error, and the sender tries again.
+    'correct-compare-and-swap' => fn () => DB::transaction(function (): void {
+        $status = DB::table('orders')->value('status');
+        if ($status === 'paid') {
+            return;
+        }
+        abort_if(DB::table('orders')->where('status', $status)->update(['status' => 'paid']) === 0, 409);
+        DB::table('accounts')->increment('balance', 2000);
+    }),
+    // Look without a lock, and again with it.
+    'correct-double-check' => function (): void {
+        if (DB::table('orders')->value('status') === 'paid') {
+            return;
+        }
+        DB::transaction(function (): void {
+            if (DB::table('orders')->lockForUpdate()->value('status') === 'paid') {
+                return;
+            }
+            DB::table('orders')->update(['status' => 'paid']);
+            DB::table('accounts')->increment('balance', 2000);
+        });
+    },
     'correct-conditional-update' => function () use ($order): void {
         DB::transaction(function () use ($order): void {
             $o = $order();

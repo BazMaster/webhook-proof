@@ -7,6 +7,7 @@ namespace WebhookProof\Safety;
 use Illuminate\Contracts\Config\Repository;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Database\Connection;
+use Illuminate\Support\ConfigurationUrlParser;
 use WebhookProof\Exceptions\UnsafeEnvironment;
 
 /**
@@ -56,26 +57,65 @@ final readonly class EnvironmentGuard
     public function checkDatabase(Connection $connection): void
     {
         $name = (string) $connection->getName();
-        $database = $connection->getDatabaseName();
+        $config = $connection->getConfig();
+        $this->checkSettings(
+            [...(is_array($config) ? $config : []), 'database' => $connection->getDatabaseName(), 'driver' => $connection->getDriverName()],
+            $name,
+        );
 
-        if ($this->looksLikeProduction($database)) {
-            throw new UnsafeEnvironment("The database \"{$database}\" (connection \"{$name}\") looks like a production or staging one.");
+        // The connection object does not know everything: separate read and write servers
+        // are only in the configuration, and so are new settings after DB::reconnect().
+        $current = $this->currentSettings($name);
+
+        if ($current !== []) {
+            $this->checkSettings($current, $name);
+        }
+    }
+
+    /**
+     * Changes whenever a connection may lead to another server.
+     */
+    public function fingerprint(Connection $connection): string
+    {
+        $link = $connection->getRawPdo();
+
+        return (is_object($link) ? spl_object_id($link) : 'none').serialize($this->currentSettings((string) $connection->getName()));
+    }
+
+    /**
+     * @return array<array-key, mixed>
+     */
+    private function currentSettings(string $name): array
+    {
+        $settings = $this->config->get("database.connections.{$name}");
+
+        if (! is_array($settings)) {
+            return [];
         }
 
-        if ($connection->getDriverName() === 'sqlite') {
+        $settings = (new ConfigurationUrlParser)->parseConfiguration($settings);
+        $keys = ['driver', 'database', 'host', 'unix_socket', 'read', 'write'];
+
+        return array_intersect_key($settings, array_flip($keys));
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $config
+     */
+    private function checkSettings(array $config, string $name): void
+    {
+        foreach ($this->values($config, 'database') as $database) {
+            if ($this->looksLikeProduction($database)) {
+                throw new UnsafeEnvironment("The database \"{$database}\" (connection \"{$name}\") looks like a production or staging one.");
+            }
+        }
+
+        if (($config['driver'] ?? null) === 'sqlite') {
             return;
         }
 
-        $config = $connection->getConfig();
-        $config = is_array($config) ? $config : [];
-
-        // Laravel removes separate read and write servers from the connection, but keeps them in the configuration.
-        $servers = array_intersect_key(
-            (array) $this->config->get("database.connections.{$name}", []),
-            ['read' => true, 'write' => true],
-        );
-        $hosts = $this->hosts([...$config, ...$servers]);
-        $sockets = $this->values([...$config, ...$servers], 'unix_socket');
+        $hosts = $this->values($config, 'host');
+        $sockets = $this->values($config, 'unix_socket');
 
         if ($hosts === [] && $sockets === []) {
             throw new UnsafeEnvironment("The connection \"{$name}\" has no host, so Webhook Proof cannot tell where its data is.");
@@ -124,17 +164,8 @@ final readonly class EnvironmentGuard
     }
 
     /**
-     * All hosts of a connection, including separate read and write servers.
+     * All values of a setting, including those of separate read and write servers.
      *
-     * @param  array<array-key, mixed>  $config
-     * @return list<string>
-     */
-    private function hosts(array $config): array
-    {
-        return $this->values($config, 'host');
-    }
-
-    /**
      * @param  array<array-key, mixed>  $config
      * @return list<string>
      */

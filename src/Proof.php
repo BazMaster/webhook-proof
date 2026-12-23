@@ -7,7 +7,9 @@ namespace WebhookProof;
 use Closure;
 use Illuminate\Contracts\Config\Repository;
 use Illuminate\Contracts\Foundation\Application;
+use Illuminate\Database\Connection;
 use Illuminate\Database\DatabaseManager;
+use PDO;
 use PHPUnit\Framework\Assert;
 use WebhookProof\Adapters\RouteFinder;
 use WebhookProof\Comparison\Comparator;
@@ -246,10 +248,7 @@ final class Proof
             try {
                 $sandbox->leave();
             } finally {
-                if ($connection->transactionLevel() > $openTransactions) {
-                    $connection->rollBack($openTransactions);
-                }
-
+                $this->closeTransactions($connection, $openTransactions);
                 $database->restore($original);
             }
         });
@@ -302,6 +301,23 @@ final class Proof
             return new Report("{$this->type} → {$path}", $results, $uncomparable['others']);
         } finally {
             $cleanup->run();
+        }
+    }
+
+    /**
+     * A signal can arrive between "begin" in the database and the moment when
+     * Laravel counts the transaction, so the database itself is asked too.
+     */
+    private function closeTransactions(Connection $connection, int $openBefore): void
+    {
+        if ($connection->transactionLevel() > $openBefore) {
+            $connection->rollBack($openBefore);
+        }
+
+        $pdo = $connection->getRawPdo();
+
+        if ($openBefore === 0 && $pdo instanceof PDO && $pdo->inTransaction()) {
+            $pdo->rollBack();
         }
     }
 

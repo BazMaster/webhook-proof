@@ -42,6 +42,9 @@ final class HandlerCollectionTest extends TestCase
         $handlers = [
             'wrong-check-then-rmw' => ['concurrent duplicates', 'retry after failure'],
             'wrong-events-table-rmw' => ['concurrent duplicates'],
+            'wrong-log-first' => ['concurrent duplicates'],
+            'wrong-many-reads' => ['concurrent duplicates'],
+            'wrong-job-split' => ['retry after failure'],
             'wrong-partial-lock' => ['concurrent duplicates'],
             'wrong-cache-has-put' => ['concurrent duplicates'],
             'wrong-cache-add-first' => ['retry after failure'],
@@ -85,6 +88,9 @@ final class HandlerCollectionTest extends TestCase
         yield 'insertOrIgnore in a transaction' => ['correct-insert-or-ignore-tx'];
         yield 'unique index, uuid, json and times' => ['correct-unique-catch-tx'];
         yield 'cache lock' => ['correct-cache-lock'];
+        yield 'cache lock of five seconds' => ['correct-short-cache-lock'];
+        yield 'compare and swap' => ['correct-compare-and-swap'];
+        yield 'check again under the lock' => ['correct-double-check'];
         yield 'soft delete' => ['correct-soft-delete'];
         yield 'inbox and queued job' => ['correct-inbox-and-queue'];
         yield 'rejects old events' => ['correct-rejects-old-events'];

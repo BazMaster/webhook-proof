@@ -14,6 +14,9 @@ use WebhookProof\Report\Status;
  */
 final readonly class Concurrent implements Scenario
 {
+    /** Each round takes a few seconds. */
+    private const int MOST_ROUNDS = 3;
+
     public function __construct(private int $workers) {}
 
     public function name(): string
@@ -30,22 +33,49 @@ final readonly class Concurrent implements Scenario
         }
 
         // Two ways to bring the processes together. See MeetingPoint.
-        $together = $this->round($lab, oneByOne: false);
+        $worst = $this->round($lab, []);
 
-        if ($together->status === Status::Fail || $together->status === Status::NotChecked) {
-            return $together;
+        foreach ($this->stopsForEachRound($lab->expectedOfMainEvent()->queryCount) as $stops) {
+            if ($worst->status === Status::Fail || $worst->status === Status::NotChecked) {
+                break;
+            }
+
+            $result = $this->round($lab, $stops);
+            $worst = $result->status === Status::Pass ? $worst : $result;
         }
 
-        $oneByOne = $this->round($lab, oneByOne: true);
-
-        return $oneByOne->status === Status::Pass ? $together : $oneByOne;
+        return $worst;
     }
 
-    private function round(Lab $lab, bool $oneByOne): Result
+    /**
+     * The first process of a round stops before its first query, so it does
+     * all of its work while the others are held in the middle of theirs.
+     * Together the rounds try every place, or evenly spread ones if there are many.
+     *
+     * @return list<list<int>>
+     */
+    private function stopsForEachRound(int $queries): array
+    {
+        $places = $queries > 1 ? range(2, $queries) : [];
+        $heldWorkers = max(1, $this->workers - 1);
+        $most = self::MOST_ROUNDS * $heldWorkers;
+
+        if (count($places) > $most) {
+            $step = (count($places) - 1) / ($most - 1);
+            $places = array_map(fn (int $i): int => $places[(int) round($i * $step)], range(0, $most - 1));
+        }
+
+        return array_map(fn (array $stops): array => [1, ...$stops], array_chunk($places, $heldWorkers));
+    }
+
+    /**
+     * @param  list<int>  $stops
+     */
+    private function round(Lab $lab, array $stops): Result
     {
         $lab->reset();
         $event = $lab->mainEvent();
-        $outcomes = $lab->deliverTogether($event, $this->workers, $oneByOne);
+        $outcomes = $lab->deliverTogether($event, $this->workers, $stops);
         $accepted = array_filter($outcomes, fn (Outcome $outcome): bool => $outcome->accepted());
 
         if ($accepted === []) {

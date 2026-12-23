@@ -8,11 +8,13 @@
 2. Sleep before each write. Better, but fails when a process is slower than the pause.
 3. Hold each process before write N until the others reach write N, finish, or two seconds pass.
 
-**Choice.** Option 3, and a second round, because the first one hides an error: when all processes also *read* the balance together, `balance = balance + 20` gives the right total by accident.
+**Choice.** Option 3, and more rounds, because the first one hides an error: when all processes also *read* the balance together, `balance = balance + 20` gives the right total by accident.
 
 - Together: before write N each process waits for the others. All have asked "is this event new?" before any of them writes.
-- One by one: two processes stop before their first write, the others one and two reads earlier. Then they finish in turn. The later ones act on old answers, but read a fresh balance.
+- One by one: one process does all of its work while the others are held, each before another query, and then they finish in turn. Up to three rounds try up to 9 places, which is every place in a handler with 10 queries.
 
 A handler with a correct lock is not blamed: the others wait for the lock, the time ends, and the first process goes on. The processes see each other through small files in a temporary folder.
 
-**Cost.** Several seconds for a handler with a lock. More than 4 processes or a dangerous moment much earlier than the first write can still be missed.
+A process waits in vain only once, for at most two seconds, so that a short `Cache::lock()` does not expire because of the tool.
+
+**Cost.** Several seconds for a handler with a lock. In a handler with many queries some places are not tried.
