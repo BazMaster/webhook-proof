@@ -7,6 +7,7 @@ namespace WebhookProof\Tests\Feature;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\Process\Process;
+use WebhookProof\Delivery\WorkerPool;
 use WebhookProof\Tests\TestCase;
 
 final class ProofCommandTest extends TestCase
@@ -56,7 +57,9 @@ final class ProofCommandTest extends TestCase
             "invalid\n",
         );
 
-        $this->assertNotSame(0, $process->run());
+        $process->run();
+
+        $this->assertStringNotContainsString(WorkerPool::READY, $process->getOutput());
         $this->assertStringContainsString('runs only in the "testing" and "local" environments', $process->getOutput().$process->getErrorOutput());
     }
 
