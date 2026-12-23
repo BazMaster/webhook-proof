@@ -60,7 +60,7 @@ final class ProofCommandTest extends TestCase
         $process->run();
 
         $this->assertStringNotContainsString(WorkerPool::READY, $process->getOutput());
-        $this->assertStringContainsString('runs only in the "testing" and "local" environments', $process->getOutput().$process->getErrorOutput());
+        $this->assertStringContainsString('This is "production"', $process->getOutput().$process->getErrorOutput());
     }
 
     public function test_an_unknown_name_lists_the_known_checks(): void
