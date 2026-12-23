@@ -198,4 +198,4 @@ $handlers = [
 foreach ($handlers as $name => $handler) {
     Route::post("/collection/{$name}", $handler);
 }
-Route::post('/collection/w-memo-no-dedupe', RememberingHandler::class);
+Route::post('/collection/wrong-remembers-account', RememberingHandler::class);
