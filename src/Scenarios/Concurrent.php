@@ -50,6 +50,9 @@ final readonly class Concurrent implements Scenario
     /**
      * The first process of a round stops before its first query, so it does
      * all of its work while the others are held in the middle of theirs.
+     * The process that was held latest has the oldest answers and finishes next.
+     * If it were last, its old balance would overwrite the wrong total of the others.
+     *
      * Together the rounds try every place, or evenly spread ones if there are many.
      *
      * @return list<list<int>>
@@ -65,7 +68,7 @@ final readonly class Concurrent implements Scenario
             $places = array_map(fn (int $i): int => $places[(int) round($i * $step)], range(0, $most - 1));
         }
 
-        return array_map(fn (array $stops): array => [1, ...$stops], array_chunk($places, $heldWorkers));
+        return array_map(fn (array $stops): array => [1, ...array_reverse($stops)], array_chunk($places, $heldWorkers));
     }
 
     /**
