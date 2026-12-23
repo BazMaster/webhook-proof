@@ -10,11 +10,11 @@
 ## In progress
 
 - Pull request #1 (`prototype`) is open and not merged.
-- Second look at the fixes by the reviewer: asked for, no answer recorded yet.
+- The second review says no to a release: 2 blockers (a changed connection after `DB::reconnect()` is not checked again; Ctrl+C can leave rows) and 4 serious findings (two missed races, a false alarm for short cache locks, an endless restore with some triggers, a hidden double credit in jobs).
 
 ## Next
 
-1. Read the second review and fix blockers and serious findings.
+1. Fix these findings with tests, and ask for a third look.
 2. Merge pull request #1 when CI is green, and check CI on `main`.
 3. Let a new user follow only the README on a clean copy (package `dev-main` in a new Laravel application).
 4. Check the date in `CHANGELOG.md`, tag v0.1.0, publish the release, and test the installation with `^0.1`.
