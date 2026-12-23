@@ -22,7 +22,7 @@ $ php artisan webhook:proof stripe
   Not safe. Fix the failed scenarios and run the check again.
 ```
 
-Payment services may send the same event twice, at the same moment, or in the wrong order. Normal tests send it once, so these errors are found in production. Webhook Proof sends signed events to your real route in all of these ways and compares the database after each one. You write no assertions.
+Payment services may send the same event twice, at the same moment, or in the wrong order. Normal tests send it once, so these errors are found in production: a customer is credited twice, or pays and gets nothing. Webhook Proof sends signed events to your real route in all of these ways and compares the database after each one. You write no assertions.
 
 ## Quick start
 
@@ -96,6 +96,7 @@ Every failure has a section in [How to fix](docs/fixes.md).
 - Your own Stripe route, with the signature check of `stripe/stripe-php`.
 - Laravel Cashier, including listeners of `WebhookReceived` and `WebhookHandled`.
 - `spatie/laravel-webhook-client`.
+- A signing secret in the configuration is replaced automatically. If yours is in the database, store `WebhookProof\Providers\Stripe::TEST_SECRET` there in `given()`.
 - Any other route: `WebhookProof::route('/webhooks/pay', 'payment.done', example: [...], sign: fn (string $body) => ['X-Signature' => ...], idKey: 'id')`.
 
 Useful methods:

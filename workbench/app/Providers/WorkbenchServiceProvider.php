@@ -33,7 +33,7 @@ final class WorkbenchServiceProvider extends ServiceProvider
                 'process_webhook_job' => ProcessSpatieWebhook::class,
             ]],
             'webhook-proof.definitions' => dirname(__DIR__, 2).'/webhook-proofs.php',
-            'webhook-proof.artisan' => dirname(__DIR__, 3).'/vendor/bin/testbench',
+            'webhook-proof.artisan' => dirname(__DIR__, 2).'/artisan',
         ]);
     }
 

@@ -1,6 +1,6 @@
 # Security
 
-Please report a security problem in private: open the **Security** tab of this repository and choose **Report a vulnerability**. Do not open a public issue.
+Please report a security problem in private: open the **Security** tab of this repository and choose **Report a vulnerability**. If you do not see that button, open an issue that only asks for a private contact, without details.
 
 Only the latest release gets fixes.
 
