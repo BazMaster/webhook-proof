@@ -1,0 +1,96 @@
+<?php
+
+declare(strict_types=1);
+
+namespace WebhookProof\Tests\Feature;
+
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use WebhookProof\Exceptions\CannotProve;
+use WebhookProof\Snapshot\Database;
+use WebhookProof\Tests\TestCase;
+
+final class DatabaseRestoreTest extends TestCase
+{
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        Schema::create('folders', function (Blueprint $table): void {
+            $table->id();
+            $table->foreignId('parent_id')->nullable()->constrained('folders');
+            $table->string('name');
+            $table->boolean('open')->default(false);
+            $table->double('size')->default(0.1);
+            $table->json('settings')->nullable();
+            $table->binary('icon')->nullable();
+        });
+        Schema::create('folder_user', function (Blueprint $table): void {
+            $table->foreignId('folder_id')->constrained('folders')->cascadeOnDelete();
+            $table->string('user');
+        });
+    }
+
+    protected function tearDown(): void
+    {
+        Schema::dropIfExists('folder_user');
+        Schema::dropIfExists('folders');
+
+        parent::tearDown();
+    }
+
+    public function test_it_restores_changed_new_and_deleted_rows_with_foreign_keys(): void
+    {
+        DB::table('folders')->insert(['id' => 1, 'name' => 'root', 'open' => true, 'settings' => '{"a": 1}']);
+        DB::table('folders')->insert(['id' => 2, 'name' => 'child', 'parent_id' => 1]);
+        DB::table('folders')->insert(['id' => 3, 'name' => 'grandchild', 'parent_id' => 2]);
+        DB::table('folder_user')->insert([['folder_id' => 3, 'user' => 'a'], ['folder_id' => 3, 'user' => 'a']]);
+
+        $database = new Database(DB::connection());
+        $snapshot = $database->snapshot();
+
+        DB::table('folder_user')->delete();
+        DB::table('folders')->where('id', 3)->delete();
+        DB::table('folders')->where('id', 2)->delete();
+        DB::table('folders')->insert(['id' => 10, 'name' => 'new', 'parent_id' => 1]);
+        DB::table('folders')->insert(['id' => 11, 'name' => 'new child', 'parent_id' => 10]);
+        DB::table('folders')->where('id', 1)->update(['parent_id' => 11, 'open' => false, 'size' => 3.7]);
+        DB::table('folder_user')->insert(['folder_id' => 11, 'user' => 'b']);
+
+        $database->restore($snapshot);
+
+        $this->assertSame(['root', 'child', 'grandchild'], DB::table('folders')->orderBy('id')->pluck('name')->all());
+        $this->assertNull(DB::table('folders')->where('id', 1)->value('parent_id'));
+        $this->assertEquals(1, DB::table('folders')->where('id', 1)->value('open'));
+        $this->assertSame(0.1, (float) DB::table('folders')->where('id', 1)->value('size'));
+        $this->assertSame(2, DB::table('folder_user')->where(['folder_id' => 3, 'user' => 'a'])->count());
+        $this->assertTrue($database->snapshot()->sameAs($snapshot));
+    }
+
+    public function test_it_restores_binary_values(): void
+    {
+        $bytes = "\x00\xff\xfe'\\";
+        DB::table('folders')->insert(['id' => 1, 'name' => 'root']);
+        DB::connection()->getPdo()->prepare('update folders set icon = ? where id = 1')->execute([
+            DB::getDriverName() === 'pgsql' ? '\x'.bin2hex($bytes) : $bytes,
+        ]);
+        $database = new Database(DB::connection());
+        $snapshot = $database->snapshot();
+
+        DB::table('folders')->delete();
+        $database->restore($snapshot);
+
+        $this->assertTrue($database->snapshot()->sameAs($snapshot));
+    }
+
+    public function test_it_refuses_big_tables(): void
+    {
+        DB::table('folders')->insert([['name' => 'a'], ['name' => 'b'], ['name' => 'c']]);
+
+        $this->expectException(CannotProve::class);
+        $this->expectExceptionMessage('"folders" has more than 2 rows');
+
+        (new Database(DB::connection(), maxRowsPerTable: 2))->snapshot();
+    }
+}
