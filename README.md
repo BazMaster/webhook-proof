@@ -50,7 +50,7 @@ use WebhookProof\WebhookProof;
 WebhookProof::define('stripe', fn () => WebhookProof::stripe('invoice.paid')
     ->given(function (): array {
         $user = User::factory()->create(['stripe_id' => 'cus_proof']);
-        Order::factory()->for($user)->create(['stripe_invoice' => 'in_proof']);
+        Order::factory()->for($user)->create(['stripe_invoice' => 'in_proof', 'stripe_payment_intent' => 'pi_proof']);
 
         // Fields of the Stripe invoice in the event.
         return ['id' => 'in_proof', 'customer' => 'cus_proof', 'amount_paid' => 2000];
@@ -59,13 +59,15 @@ WebhookProof::define('stripe', fn () => WebhookProof::stripe('invoice.paid')
 );
 ```
 
-The names of models and columns are examples; use your own. `given()` returns the fields of the first event. Other events get their fields as the second argument. All fields that you do not set have invented values: `cus_proof`, `in_proof`, `sub_proof`, `pi_proof`, `ch_proof`, `cs_test_proof`, and 2000 for the amount.
+The names of models and columns are examples; use your own. `given()` returns the fields of the checked event. Other events get their fields as the second argument. Make sure that every event can find its row: if the refund does not find the order and your handler ignores that, "out of order" has nothing to compare and passes. All fields that you do not set have invented values: `cus_proof`, `in_proof`, `sub_proof`, `pi_proof`, `ch_proof`, `cs_test_proof`, and 2000 for the amount.
 
 All rows are put back after the check.
 
 ## In a test
 
 ```php
+use App\Models\Order;
+use App\Models\User;
 use WebhookProof\WebhookProof;
 
 public function test_an_invoice_is_credited_once(): void
