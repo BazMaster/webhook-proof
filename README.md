@@ -43,6 +43,10 @@ php artisan webhook:proof stripe
 Your handler needs a customer or an order to work with. Create it in `tests/webhook-proofs.php`:
 
 ```php
+use App\Models\Order;
+use App\Models\User;
+use WebhookProof\WebhookProof;
+
 WebhookProof::define('stripe', fn () => WebhookProof::stripe('invoice.paid')
     ->given(function (): array {
         $user = User::factory()->create(['stripe_id' => 'cus_proof']);
@@ -51,9 +55,11 @@ WebhookProof::define('stripe', fn () => WebhookProof::stripe('invoice.paid')
         // Fields of the Stripe invoice in the event.
         return ['id' => 'in_proof', 'customer' => 'cus_proof', 'amount_paid' => 2000];
     })
-    ->followedBy('charge.refunded')
+    ->followedBy('charge.refunded', ['payment_intent' => 'pi_proof'])
 );
 ```
+
+The names of models and columns are examples; use your own. `given()` returns the fields of the first event. Other events get their fields as the second argument. All fields that you do not set have invented values: `cus_proof`, `in_proof`, `sub_proof`, `pi_proof`, `ch_proof`, `cs_test_proof`, and 2000 for the amount.
 
 All rows are put back after the check.
 
@@ -65,10 +71,17 @@ use WebhookProof\WebhookProof;
 public function test_an_invoice_is_credited_once(): void
 {
     WebhookProof::stripe('invoice.paid')
-        ->given(fn () => ['customer' => User::factory()->create(['stripe_id' => 'cus_proof'])->stripe_id])
+        ->given(function (): array {
+            $user = User::factory()->create(['stripe_id' => 'cus_proof']);
+            Order::factory()->for($user)->create(['stripe_invoice' => 'in_proof']);
+
+            return ['id' => 'in_proof', 'customer' => 'cus_proof'];
+        })
         ->assertSafe();
 }
 ```
+
+The `phpunit.xml` of a new Laravel application uses SQLite in memory. Set `DB_CONNECTION` and `DB_DATABASE` there to a MySQL or PostgreSQL test database.
 
 The concurrent scenario uses other PHP processes, and they cannot see rows inside an open transaction. Use `DatabaseTruncation` instead of `RefreshDatabase` in such a test, or skip the scenario with `->withoutConcurrency()`. Without one of these the assertion fails, because a scenario that did not run is not a pass.
 
@@ -124,15 +137,15 @@ The command changes your database and then restores the rows, so it refuses to r
 - never if the name of the database or host looks like production or staging;
 - never if a live Stripe key is configured.
 
-During a check, jobs run at once, mail stays in memory, and requests made with the Stripe SDK or the Laravel HTTP client are blocked. This also applies to `given()`. Your signing secret is replaced with an invented one.
+During a check, jobs run at once, mail and sessions stay in memory, and requests made with the Stripe SDK or the Laravel HTTP client are blocked. This also applies to `given()`. Your signing secret is replaced with an invented one.
 
-A small test database is best: `php artisan webhook:proof stripe --env=testing`. Do not use the application or a queue worker on the same database during the check, because their changes would be undone. The rows are also restored after `exit()` in a handler, and after Ctrl+C if PHP has the `pcntl` extension (Linux and macOS). After `kill -9`, or Ctrl+C on Windows, test rows stay in the database.
+A small test database is best: create `.env.testing` with its own `DB_DATABASE`, run `php artisan migrate --env=testing`, and then `php artisan webhook:proof stripe --env=testing`. Without this file Laravel uses `.env`. Do not use the application or a queue worker on the same database during the check, because their changes would be undone. The rows are also restored after `exit()` in a handler, and after Ctrl+C or `kill` if PHP has the `pcntl` extension (Linux and macOS). After `kill -9`, or Ctrl+C on Windows, test rows stay in the database.
 
 ## Limitations
 
 - **A green result does not prove that your handler is safe.** It means that these scenarios, with this event and these rows, showed no error.
 - Only the default database connection is compared and restored. Writes to other databases are reported as "check this", and their rows stay.
-- Mail sent twice is not reported. Files, Redis data outside the Laravel cache, raw PDO queries, and requests made with other HTTP clients are not seen or blocked.
+- Mail sent twice is not reported. Files, Redis data outside the Laravel cache, raw PDO queries (also after `setPdo()`), and requests made with other HTTP clients are not seen or blocked.
 - Auto-increment counters are not put back, and small keys of the check stay in a Redis cache.
 - A failure is an exception before a write, not a killed process. Code in `finally` still runs.
 - Queued jobs run inside the request. The retries and delays of a real queue are not imitated, so work that is missing after a stop inside a queued job is "check this", not a failure.

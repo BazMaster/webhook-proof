@@ -123,6 +123,40 @@ final class DatabaseRestoreTest extends TestCase
         }
     }
 
+    public function test_a_failed_restore_does_not_lose_rows(): void
+    {
+        if (DB::getDriverName() !== 'pgsql') {
+            $this->markTestSkipped('The trigger is written for PostgreSQL.');
+        }
+
+        DB::statement('create table notes (id int primary key, name text, changed_at timestamp(6))');
+        DB::statement('create table note_lines (id int primary key, note_id int references notes on delete cascade)');
+        DB::statement('create or replace function touch_note() returns trigger as $$ begin new.changed_at = clock_timestamp(); return new; end $$ language plpgsql');
+        DB::statement('create trigger touch before insert or update on notes for each row execute function touch_note()');
+
+        try {
+            DB::table('notes')->insert(['id' => 1, 'name' => 'one']);
+            DB::table('note_lines')->insert([['id' => 1, 'note_id' => 1], ['id' => 2, 'note_id' => 1]]);
+            $database = new Database(DB::connection());
+            $snapshot = $database->snapshot();
+            DB::table('notes')->update(['name' => 'changed']);
+
+            try {
+                $database->restore($snapshot);
+                $this->fail('The trigger makes a full restore impossible.');
+            } catch (CannotProve $exception) {
+                $this->assertStringContainsString('these tables: notes.', $exception->getMessage());
+            }
+
+            $this->assertSame('one', DB::table('notes')->value('name'));
+            $this->assertSame(2, DB::table('note_lines')->count());
+        } finally {
+            DB::statement('drop table note_lines');
+            DB::statement('drop table notes');
+            DB::statement('drop function touch_note');
+        }
+    }
+
     public function test_it_restores_identity_columns_of_postgresql(): void
     {
         if (DB::getDriverName() !== 'pgsql') {

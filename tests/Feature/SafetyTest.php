@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use RuntimeException;
 use Stripe\ApiRequestor;
 use Stripe\HttpClient\CurlClient;
@@ -84,6 +85,14 @@ final class SafetyTest extends TestCase
                 DB::reconnect('second');
                 DB::connection('second')->table('charges')->insert(['amount' => 1]);
             }, report: false);
+        }];
+        yield 'the settings are changed only for the reconnect' => [false, function (): void {
+            $settings = config('database.connections');
+            config(['database.connections.second' => $settings['refused']]);
+            rescue(fn () => DB::reconnect('second'), report: false);
+
+            config(['database.connections.second' => $settings['second']]);
+            rescue(fn () => DB::connection('second')->table('charges')->insert(['amount' => 1]), report: false);
         }];
         yield 'in given()' => [true, fn () => rescue($write, report: false)];
     }
@@ -189,6 +198,27 @@ final class SafetyTest extends TestCase
 
         $this->assertSame(2, $process->run(), $process->getOutput());
         $this->assertStringContainsString('Not proven', $process->getErrorOutput());
+        $this->assertSame(0, DB::table('accounts')->count());
+        $this->assertSame(0, DB::table('orders')->count());
+    }
+
+    #[TestWith(['exit'])]
+    #[TestWith(['signal'])]
+    public function test_rows_are_restored_when_a_phpunit_run_is_stopped(string $how): void
+    {
+        if (DB::getDriverName() === 'sqlite') {
+            $this->markTestSkipped('Another process needs a real database.');
+        }
+
+        $root = dirname(__DIR__, 2);
+        $process = new Process(
+            [PHP_BINARY, "{$root}/vendor/bin/phpunit", '--no-progress', "{$root}/tests/Fixtures/StoppedTest.php"],
+            $root,
+            ['STOP_BY' => $how],
+        );
+
+        $this->assertNotSame(0, $process->run(), $process->getOutput());
+        $this->assertStringContainsString('The database is being restored', $process->getErrorOutput());
         $this->assertSame(0, DB::table('accounts')->count());
         $this->assertSame(0, DB::table('orders')->count());
     }

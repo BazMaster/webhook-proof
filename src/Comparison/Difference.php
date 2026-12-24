@@ -8,7 +8,7 @@ final readonly class Difference
 {
     /**
      * @param  bool  $certain  false when the difference may be normal, as in a log table
-     * @param  bool  $tooMuch  more rows or a higher number than expected
+     * @param  bool  $tooMuch  work was done more often than expected, not less
      */
     public function __construct(
         public string $message,

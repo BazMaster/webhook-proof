@@ -42,6 +42,11 @@ final readonly class Comparator
         return [...$differences, ...$this->compareStripeWrites($expected->stripeWrites, $stripeWrites)];
     }
 
+    public function noiseBetween(Snapshot $start, Snapshot $first, Snapshot $second): Noise
+    {
+        return Noise::between($start, $first, $second, $this->rules);
+    }
+
     /**
      * Did this delivery change anything that is compared?
      */
@@ -91,7 +96,7 @@ final readonly class Comparator
     }
 
     /**
-     * @return array<string, bool> message => is it more than expected?
+     * @return array<string, bool> message => was the work done too often?
      */
     private function compareNewRows(string $table, Expected $expected, Snapshot $actual): array
     {
@@ -105,7 +110,7 @@ final readonly class Comparator
         $messages = [];
 
         foreach ($wanted as $i => $row) {
-            $messages = [...$messages, ...$this->compareRow($table, $row, $found[$i], $expected->noise)];
+            $messages = [...$messages, ...$this->compareRow($table, [], $row, $found[$i], $expected->noise)];
         }
 
         return $messages;
@@ -120,12 +125,12 @@ final readonly class Comparator
     {
         $messages = [];
 
-        foreach (array_keys($expected->start->rows($table)) as $key) {
+        foreach ($expected->start->rows($table) as $key => $before) {
             $wanted = $expected->end->rows($table)[$key] ?? null;
             $found = $actual->rows($table)[$key] ?? null;
 
             if ($wanted !== null && $found !== null) {
-                $messages = [...$messages, ...$this->compareRow($table, $wanted, $found, $expected->noise)];
+                $messages = [...$messages, ...$this->compareRow($table, $before, $wanted, $found, $expected->noise)];
             } elseif ($wanted !== $found) {
                 $messages["{$table}: a row ".($wanted === null ? 'should have been deleted' : 'was deleted')] = false;
             }
@@ -135,11 +140,12 @@ final readonly class Comparator
     }
 
     /**
+     * @param  array<string, mixed>  $before  the row before the event, empty for a new row
      * @param  array<string, mixed>  $wanted
      * @param  array<string, mixed>  $found
      * @return array<string, bool>
      */
-    private function compareRow(string $table, array $wanted, array $found, Noise $noise): array
+    private function compareRow(string $table, array $before, array $wanted, array $found, Noise $noise): array
     {
         $messages = [];
 
@@ -147,11 +153,24 @@ final readonly class Comparator
             if (! $this->rules->ignoresColumn($table, $column) && ! $noise->sameValue($table, $column, $value, $found[$column] ?? null)) {
                 $actual = $found[$column] ?? null;
                 $messages["{$table}.{$column}: {$this->show($value)} expected, got {$this->show($actual)}"]
-                    = is_numeric($value) && is_numeric($actual) && $actual > $value;
+                    = $this->wentTooFar($before[$column] ?? 0, $value, $actual);
             }
         }
 
         return $messages;
+    }
+
+    /**
+     * A balance that should go from 100 to 80 and is now 60 was charged twice.
+     * At 100 or 90, work is missing.
+     */
+    private function wentTooFar(mixed $before, mixed $wanted, mixed $actual): bool
+    {
+        if (! is_numeric($before) || ! is_numeric($wanted) || ! is_numeric($actual)) {
+            return false;
+        }
+
+        return $wanted > $before ? $actual > $wanted : ($wanted < $before && $actual < $wanted);
     }
 
     /**

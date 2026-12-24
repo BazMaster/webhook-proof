@@ -262,7 +262,7 @@ final class Lab
         return new Expected(
             $this->start,
             $first,
-            Noise::between($this->start, $first, $second),
+            $this->comparator->noiseBetween($this->start, $first, $second),
             $stripeWrites,
             $writeCount,
             $queryCount,
@@ -300,6 +300,8 @@ final class Lab
         $hint = match ($outcome->status) {
             400, 401, 403 => ' If the signature was refused, add the config key of your signing secret to "secret_config_keys" in config/webhook-proof.php.',
             419 => ' The route is protected against CSRF. Exclude it, or no payment service can reach it.',
+            404 => ' If the route is right, the handler did not find its order or customer. Create the rows with ->given(), '
+                .'in the command in tests/webhook-proofs.php, and give the matching ids to this event.',
             default => '',
         };
 

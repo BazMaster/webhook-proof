@@ -6,6 +6,7 @@ namespace WebhookProof\Tests\Feature;
 
 use Illuminate\Support\Facades\DB;
 use PHPUnit\Framework\Attributes\DataProvider;
+use WebhookProof\Proof;
 use WebhookProof\Report\Status;
 use WebhookProof\Tests\TestCase;
 
@@ -21,6 +22,19 @@ final class HandlerCollectionTest extends TestCase
         if (DB::getDriverName() === 'sqlite') {
             $this->markTestSkipped('Races need MySQL or PostgreSQL.');
         }
+    }
+
+    /**
+     * Accounts start with money, so that handlers can also take some.
+     */
+    protected function check(string $path): Proof
+    {
+        return parent::check($path)->given(function (): array {
+            $fields = $this->order();
+            DB::table('accounts')->update(['balance' => 10_000]);
+
+            return $fields;
+        });
     }
 
     /** @param list<string> $scenarios */
@@ -44,6 +58,7 @@ final class HandlerCollectionTest extends TestCase
             'wrong-events-table-rmw' => ['concurrent duplicates'],
             'wrong-log-first' => ['concurrent duplicates'],
             'wrong-many-reads' => ['concurrent duplicates'],
+            'wrong-job-debit' => ['retry after failure'],
             'wrong-job-split' => ['retry after failure'],
             'wrong-partial-lock' => ['concurrent duplicates'],
             'wrong-cache-has-put' => ['concurrent duplicates'],
@@ -88,6 +103,7 @@ final class HandlerCollectionTest extends TestCase
         yield 'insertOrIgnore in a transaction' => ['correct-insert-or-ignore-tx'];
         yield 'unique index, uuid, json and times' => ['correct-unique-catch-tx'];
         yield 'cache lock' => ['correct-cache-lock'];
+        yield 'inbox and a job that takes money' => ['correct-job-debit'];
         yield 'cache lock of five seconds' => ['correct-short-cache-lock'];
         yield 'compare and swap' => ['correct-compare-and-swap'];
         yield 'check again under the lock' => ['correct-double-check'];

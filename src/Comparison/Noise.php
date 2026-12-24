@@ -34,12 +34,16 @@ final readonly class Noise
         private array $numbers,
     ) {}
 
-    public static function between(Snapshot $start, Snapshot $first, Snapshot $second): self
+    public static function between(Snapshot $start, Snapshot $first, Snapshot $second, TableRules $rules): self
     {
         $columns = [];
         $numbers = [];
 
         foreach (array_keys($first->tables) as $table) {
+            if ($rules->ignoresTable($table)) {
+                continue;
+            }
+
             $new = $first->newRows($table, $start);
             $newAgain = $second->newRows($table, $start);
 

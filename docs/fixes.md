@@ -17,6 +17,8 @@ DB::transaction(function () use ($invoiceId, $amount) {
 });
 ```
 
+If you keep a balance, change it with `$user->increment('balance', $amount)`. `$user->balance += $amount` can lose the payment of another order that is handled at the same time.
+
 A complete handler of this kind is in [`PaymentRecorder.php`](../workbench/app/Support/PaymentRecorder.php). A wrong one that looks careful is in [`BrokenHandler.php`](../workbench/app/Http/BrokenHandler.php).
 
 ## Duplicate delivery
@@ -105,6 +107,7 @@ These messages mean that nothing was proven. They are not a statement about your
 |---|---|
 | changed nothing in the database | The handler did not find its customer or order. Create the rows in `given()` and return the matching ids |
 | was not accepted: HTTP 400, 401 or 403 | Add the config key of your signing secret to `secret_config_keys` |
+| was not accepted: HTTP 404 | The route is wrong, or the handler did not find its order. Create the rows in `given()` and give each event the matching ids: `->followedBy('charge.refunded', ['payment_intent' => 'pi_proof'])` |
 | was not accepted: HTTP 419 | Exclude the route from CSRF protection |
 | called the Stripe API | Give an example answer with `stripeAnswers()` |
 | sent a request to another service | Fake the service with `Http::fake()` in `given()`. Other processes do not know this fake, so also use `withoutConcurrency()` |
@@ -112,4 +115,4 @@ These messages mean that nothing was proven. They are not a statement about your
 | needs MySQL or PostgreSQL | Run the check on a real database, or accept the gap with `withoutConcurrency()` |
 | other processes cannot see rows of an open transaction | Use `DatabaseTruncation` or `DatabaseMigrations` instead of `RefreshDatabase` in this test |
 | not known to be local | If the server holds only test data, add it to `allowed_hosts` |
-| does not do the same thing every time | The handler creates a random number of rows. Such a handler cannot be compared |
+| does not do the same thing every time | The handler creates a random number of rows. If the table does not matter, add it to `ignoreTables()` |

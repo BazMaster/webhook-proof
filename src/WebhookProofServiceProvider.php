@@ -35,11 +35,7 @@ final class WebhookProofServiceProvider extends ServiceProvider
         // A handler may open another connection during a check.
         $events = $this->app->make(Dispatcher::class);
         $events->listen(function (ConnectionEstablished $event): void {
-            $watcher = $this->app->make(QueryWatcher::class);
-
-            if ($watcher->isChecking()) {
-                $watcher->watch($event->connection);
-            }
+            $this->app->make(QueryWatcher::class)->connectionEstablished($event->connection);
         });
 
         // A request that is sent but gets no answer was blocked. A fake may answer with a failed connection.

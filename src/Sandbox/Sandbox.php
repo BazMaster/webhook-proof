@@ -11,6 +11,7 @@ use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Filesystem\Filesystem;
 use Illuminate\Http\Client\Factory;
 use Illuminate\Notifications\ChannelManager;
+use Illuminate\Session\SessionManager;
 use Illuminate\Support\Facades\Facade;
 use ReflectionProperty;
 use Stripe\ApiRequestor;
@@ -77,6 +78,8 @@ final class Sandbox
         $this->config->set($settings->secrets);
         $this->runJobsAtOnce();
         $this->keepMessagesInMemory();
+        $this->config->set('session.driver', 'array');
+        $this->forgetSession();
         $this->blockHttp($settings);
         $this->rebuild(self::SERVICES);
     }
@@ -117,6 +120,18 @@ final class Sandbox
         }
 
         $this->rebuild(self::CACHE_SERVICES);
+    }
+
+    /**
+     * Payment services send no cookies, so every request starts with a new
+     * session. Laravel would keep the old one, because it expects one request per process.
+     */
+    public function forgetSession(): void
+    {
+        if ($this->app->resolved('session')) {
+            $this->app->make(SessionManager::class)->forgetDrivers();
+            $this->rebuild(['session.store']);
+        }
     }
 
     public function cacheName(): string
@@ -177,6 +192,7 @@ final class Sandbox
         $this->entered = false;
         $this->removeFolder();
         $this->config->set($this->oldConfig);
+        $this->forgetSession();
         $this->rebuild(self::SERVICES);
 
         foreach ($this->oldServices as $service => $instance) {
