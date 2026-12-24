@@ -104,7 +104,7 @@ The expected result is learned from normal deliveries. Your handler runs twice f
 | `✓` | No difference was found | 0 |
 | `✗` | The result is wrong | 1 |
 | `?` | Check this: only you can say if it is wrong, for example a second row in a log table | 0, or 1 with `--strict` |
-| `-` | Not needed for this handler, or not checked. The text says which | 0 or 2 |
+| `-` | Not needed for this handler, skipped by you, or not checked. The text says which | 0 or 2 |
 
 Exit code 2 also means that the check itself could not be done. For example, the handler refused the event or changed nothing.
 
@@ -133,7 +133,7 @@ Options of the command:
 
 | Option | Purpose |
 |---|---|
-| `--only="out of order"` | Run one scenario while you fix it. The names are in the table above |
+| `--only="out of order"` | Run one scenario while you fix it. The names are in the table above. If it has nothing to do, the exit code is 2 |
 | `-v` | Show the running scenario and how long each one took |
 | `--json` | Print the result as JSON |
 | `--strict` | Treat "check this" as a failure |
@@ -145,7 +145,7 @@ Settings: `config/webhook-proof.php`.
 
 ## JSON for CI
 
-`php artisan webhook:proof stripe --json` prints one JSON object and nothing else. The exit codes are the same.
+`php artisan webhook:proof stripe --json` prints one JSON object. The exit codes are the same. This example is shortened to one result:
 
 ```json
 {
@@ -169,12 +169,12 @@ Settings: `config/webhook-proof.php`.
 ```
 
 - `outcome`: `passed` (exit code 0), `failed` (1) or `not_proven` (2).
-- `status`: `pass`, `fail`, `check`, `not_needed` or `not_checked`.
-- `error`: why the check could not be done. Then `title` is `null` and `results` is empty.
+- `status`: `pass`, `fail`, `check`, `not_needed`, `skipped` (by you) or `not_checked`.
+- `error`: why the check could not be done. Then `title` is `null` and `results` is empty. If only one scenario could not run, `error` is `null` and the reason is in the result with the status `not_checked`.
 - `results`: the five scenarios, and sometimes `other databases` or `changing numbers`. `seconds` and `how_to_fix` can be `null`.
 - `not_compared`: columns with a new value every time.
 
-All keys are always there. New keys may be added; `version` changes if a key is renamed, removed or gets another meaning. The texts in `messages` and `error` may change at any time, so do not compare them. If the process is stopped in the middle, for example by `exit()` in a handler, there is no JSON and the exit code is not 0.
+All keys are always there. New keys, statuses and result names may be added; `version` changes if a key is renamed, removed or gets another meaning. The texts in `messages` and `error` may change at any time, so do not compare them. Text from `echo` and `dump()` in your code is dropped, but text written directly to `STDOUT` is not. If the process is stopped in the middle, for example by `exit()` in a handler, there is no JSON and the exit code is not 0.
 
 ## Is it safe to run?
 

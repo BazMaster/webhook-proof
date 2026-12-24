@@ -353,7 +353,7 @@ final class Proof
             $name = $scenario->name();
 
             if (in_array($name, $this->skipped, true) || ($this->only !== null && $name !== $this->only)) {
-                $results[$name] = Result::notNeeded('skipped at your request');
+                $results[$name] = Result::skipped();
 
                 continue;
             }
@@ -369,7 +369,7 @@ final class Proof
         }
 
         // The one chosen scenario may have nothing to do. That is not a pass.
-        if ($this->only !== null && $results[$this->only]->status === Status::NotNeeded) {
+        if ($this->only !== null && in_array($results[$this->only]->status, [Status::NotNeeded, Status::Skipped], true)) {
             throw new CannotProve("No scenario was checked. \"{$this->only}\": {$results[$this->only]->messages[0]}.");
         }
 

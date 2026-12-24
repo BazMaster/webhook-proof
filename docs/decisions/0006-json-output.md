@@ -10,6 +10,6 @@
 
 **Choice.** Option 3: `src/Console/JsonOutput.php`. All keys are always present, also when the check could not be done, so a script needs no special cases. The names of the statuses are written there and not taken from the enum.
 
-Text printed by `given()` or by the definitions file is thrown away, because it would break the JSON.
+Text from `echo` and `dump()` in the user's code is dropped, because it would break the JSON. A scenario that the user skipped has its own status, so CI can find an `only()` that was left in by mistake.
 
 **Cost.** CI systems do not show this format by themselves. If the process is stopped in the middle, there is no JSON, so scripts must look at the exit code first.

@@ -44,6 +44,7 @@ final class JsonOutput
                     Status::Fail => 'fail',
                     Status::Check => 'check',
                     Status::NotNeeded => 'not_needed',
+                    Status::Skipped => 'skipped',
                     Status::NotChecked => 'not_checked',
                 },
                 'messages' => $result->messages,

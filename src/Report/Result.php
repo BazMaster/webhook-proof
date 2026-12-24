@@ -34,6 +34,11 @@ final readonly class Result
         return new self(Status::NotNeeded, [$message]);
     }
 
+    public static function skipped(): self
+    {
+        return new self(Status::Skipped, ['skipped at your request']);
+    }
+
     public static function notChecked(string $message): self
     {
         return new self(Status::NotChecked, [$message]);

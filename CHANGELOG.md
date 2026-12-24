@@ -16,6 +16,11 @@ All notable changes are listed here. The format is based on [Keep a Changelog](h
 
 - The report writes "not needed:" before the reason of a scenario that was not needed or was skipped.
 
+### Fixed
+
+- `exit()` in the definitions file ended the command with exit code 0. Now it is 2.
+- A handler that closes the output buffer stopped the check.
+
 ## [0.1.0] - 2026-12-24
 
 First prototype.

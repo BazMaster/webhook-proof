@@ -6,6 +6,8 @@ namespace WebhookProof\Tests\Feature;
 
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Str;
 use PHPUnit\Framework\Attributes\TestWith;
 use RuntimeException;
 use Symfony\Component\Process\Process;
@@ -133,7 +135,7 @@ final class ProofCommandTest extends TestCase
         $this->assertSame([
             'duplicate delivery' => 'pass',
             'same object, new event id' => 'check',
-            'concurrent duplicates' => 'not_needed',
+            'concurrent duplicates' => 'skipped',
             'out of order' => 'fail',
             'retry after failure' => 'fail',
         ], array_column($json['results'], 'status', 'name'));
@@ -165,6 +167,11 @@ final class ProofCommandTest extends TestCase
         [$code, $json] = $this->callForJson([...$options, '--strict' => true]);
         $this->assertSame([1, 'failed', true], [$code, $json['outcome'], $json['strict']]);
 
+        // Strict in the definition, not in the options.
+        WebhookProof::define('strict', fn () => $this->check('/broken/webhook')->strict());
+        [$code, $json] = $this->callForJson([...$options, 'name' => 'strict']);
+        $this->assertSame([1, 'failed', true], [$code, $json['outcome'], $json['strict']]);
+
         DB::beginTransaction();
         [$code, $json] = $this->callForJson(['name' => 'broken', '--only' => 'concurrent duplicates']);
         DB::rollBack();
@@ -178,17 +185,72 @@ final class ProofCommandTest extends TestCase
 
     public function test_nothing_but_json_is_printed(): void
     {
-        WebhookProof::define('noisy', fn () => $this->check('/correct/webhook')->given(function (): void {
+        WebhookProof::define('throwing', fn () => $this->check('/correct/webhook')->given(function (): void {
             echo 'debug';
             ob_start();
             throw new RuntimeException('No <info>factory</info>');
         }));
 
         $this->expectOutputString('');
-        [$code, $json] = $this->callForJson(['name' => 'noisy']);
+        [$code, $json] = $this->callForJson(['name' => 'throwing']);
 
         $this->assertSame(2, $code);
         $this->assertStringContainsString('RuntimeException: No <info>factory</info>', $json['error']);
+    }
+
+    public function test_only_without_a_name_does_not_run_everything(): void
+    {
+        [$code, $json] = $this->callForJson(['name' => 'correct', '--only' => null]);
+
+        $this->assertSame(2, $code);
+        $this->assertStringContainsString('There is no scenario named ""', $json['error']);
+    }
+
+    public function test_a_handler_that_closes_the_buffer_does_not_break_the_json(): void
+    {
+        Route::post('/test/webhook', function (): void {
+            DB::table('orders')->update(['status' => 'paid', 'stripe_payment_intent' => Str::random()]);
+            echo 'ok';
+            ob_end_flush();
+        });
+        WebhookProof::define('flushing', fn () => $this->check('/test/webhook'));
+
+        $this->expectOutputString('');
+        [$code, $json] = $this->callForJson(['name' => 'flushing', '--only' => 'duplicate delivery']);
+
+        $this->assertSame(0, $code, print_r($json, true));
+        $this->assertSame(['orders.stripe_payment_intent'], $json['not_compared']);
+    }
+
+    public function test_json_survives_text_that_is_not_utf_8(): void
+    {
+        WebhookProof::define('binary', fn () => $this->check('/correct/webhook')->given(fn () => throw new RuntimeException("Bad \xB1 byte")));
+
+        $this->assertStringContainsString("Bad \u{FFFD} byte", $this->callForJson(['name' => 'binary'])[1]['error']);
+    }
+
+    public function test_a_real_process_prints_only_json(): void
+    {
+        $process = $this->process('noisy', '--only=duplicate delivery');
+
+        $this->assertSame(0, $process->run(), $process->getOutput().$process->getErrorOutput());
+        $this->assertSame('passed', json_decode($process->getOutput(), true, flags: JSON_THROW_ON_ERROR)['outcome']);
+    }
+
+    public function test_exit_in_the_definitions_is_not_a_pass(): void
+    {
+        $process = $this->process('exit-early');
+
+        $this->assertSame(2, $process->run());
+        $this->assertSame('', $process->getOutput());
+        $this->assertStringContainsString('Not proven', $process->getErrorOutput());
+    }
+
+    private function process(string ...$arguments): Process
+    {
+        $root = dirname(__DIR__, 2);
+
+        return new Process([PHP_BINARY, "{$root}/workbench/artisan", 'webhook:proof', ...$arguments, '--json'], $root, ['APP_ENV' => 'testing']);
     }
 
     public function test_every_link_leads_to_a_heading_on_the_fix_page(): void
