@@ -14,11 +14,13 @@ final readonly class Report
     /**
      * @param  array<string, Result>  $results  scenario name => result
      * @param  list<string>  $notCompared  columns with random values, as "table.column"
+     * @param  array<string, float>  $seconds  scenario name => how long it took; skipped ones are missing
      */
     public function __construct(
         public string $title,
         public array $results,
         public array $notCompared = [],
+        public array $seconds = [],
     ) {}
 
     public function has(Status $status): bool

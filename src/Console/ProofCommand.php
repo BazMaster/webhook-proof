@@ -7,6 +7,7 @@ namespace WebhookProof\Console;
 use Illuminate\Console\Command;
 use InvalidArgumentException;
 use Symfony\Component\Console\Formatter\OutputFormatter;
+use Symfony\Component\Console\Output\OutputInterface;
 use Throwable;
 use WebhookProof\Definitions;
 use WebhookProof\Exceptions\CannotProve;
@@ -26,45 +27,84 @@ final class ProofCommand extends Command
         {name=stripe : A check from your definitions file, or "stripe" for the default one}
         {--event= : The Stripe event type for the default check}
         {--url= : The path of the webhook route}
+        {--only= : Run one scenario, for example "out of order"}
         {--without-concurrency : Skip the scenario that needs MySQL or PostgreSQL}
-        {--strict : Treat "check this" as a failure}';
+        {--strict : Treat "check this" as a failure}
+        {--json : Print the result as JSON}';
 
     protected $description = 'Find out if a webhook handler charges or credits a customer twice';
 
     public function handle(Definitions $definitions, EnvironmentGuard $guard): int
     {
+        $json = $this->option('json') === true;
+        $strict = $this->option('strict') === true;
+        $report = null;
+        $error = null;
+        $bufferLevel = ob_get_level();
+
+        // Text printed by the definitions file or by given() would break the JSON.
+        if ($json) {
+            ob_start();
+        }
+
         try {
             $guard->checkEnvironment();
             $proof = $this->proof($definitions);
-            $report = $proof->run(function (string $scenario): void {
-                if ($this->output->isVerbose()) {
+            $strict = $proof->isStrict();
+            $report = $proof->run(function (string $scenario) use ($json): void {
+                if ($this->output->isVerbose() && ! $json) {
                     $this->line("<fg=gray>  running: {$scenario}</>");
                 }
             });
         } catch (UnsafeEnvironment $exception) {
-            $this->components->error('Refused to run. '.$exception->getMessage());
-
-            return self::NOT_PROVEN;
+            $error = 'Refused to run. '.$exception->getMessage();
         } catch (CannotProve|InvalidArgumentException $exception) {
-            $this->components->error('Not proven. '.$exception->getMessage());
-
-            return self::NOT_PROVEN;
+            $error = 'Not proven. '.$exception->getMessage();
         } catch (Throwable $exception) {
             // Most often an error in the given() callback.
-            $this->components->error('Not proven. '.class_basename($exception).': '.$exception->getMessage()
-                ." ({$exception->getFile()}:{$exception->getLine()})");
-
-            return self::NOT_PROVEN;
+            $error = 'Not proven. '.class_basename($exception).': '.$exception->getMessage()
+                ." ({$exception->getFile()}:{$exception->getLine()})";
+        } finally {
+            while ($json && ob_get_level() > $bufferLevel) {
+                ob_end_clean();
+            }
         }
 
-        $this->print($report);
+        $exitCode = $report === null ? self::NOT_PROVEN : $this->exitCode($report, $strict);
 
+        if ($json) {
+            $this->printJson($exitCode, $strict, $report, $error);
+        } elseif ($report !== null) {
+            $this->print($report);
+        } else {
+            $this->components->error((string) $error);
+        }
+
+        return $exitCode;
+    }
+
+    private function exitCode(Report $report, bool $strict): int
+    {
         return match (true) {
-            $report->isSafe($proof->isStrict()) => self::SUCCESS,
+            $report->isSafe($strict) => self::SUCCESS,
             $report->has(Status::Fail) => self::FAILURE,
             $report->has(Status::NotChecked) => self::NOT_PROVEN,
             default => self::FAILURE,
         };
+    }
+
+    private function printJson(int $exitCode, bool $strict, ?Report $report, ?string $error): void
+    {
+        /** @var string $name */
+        $name = $this->argument('name');
+        $outcome = match ($exitCode) {
+            self::SUCCESS => 'passed',
+            self::FAILURE => 'failed',
+            default => 'not_proven',
+        };
+
+        // Raw, because a message may contain something that looks like a color tag.
+        $this->output->writeln(JsonOutput::encode($name, $outcome, $strict, $report, $error), OutputInterface::OUTPUT_RAW);
     }
 
     private function proof(Definitions $definitions): Proof
@@ -92,6 +132,10 @@ final class ProofCommand extends Command
             $proof->at($this->option('url'));
         }
 
+        if (is_string($this->option('only'))) {
+            $proof->only($this->option('only'));
+        }
+
         if ($this->option('without-concurrency') === true) {
             $proof->withoutConcurrency();
         }
@@ -110,14 +154,21 @@ final class ProofCommand extends Command
 
             foreach ($result->messages as $i => $message) {
                 $label = $i === 0 ? "<fg={$color}>{$result->status->symbol()}</> ".str_pad($scenario, 26) : str_repeat(' ', 28);
-                $prefix = $i === 0 && in_array($result->status, [Status::Check, Status::NotChecked], true)
-                    ? ($result->status === Status::Check ? 'check this: ' : 'not checked: ')
-                    : '';
+                $prefix = $i > 0 ? '' : match ($result->status) {
+                    Status::Check => 'check this: ',
+                    Status::NotNeeded => 'not needed: ',
+                    Status::NotChecked => 'not checked: ',
+                    default => '',
+                };
                 $this->line("  {$label} ".$prefix.OutputFormatter::escape($message));
             }
 
             if ($report->fixUrl($scenario) !== null) {
                 $this->line('  '.str_repeat(' ', 28)." <fg=gray>How to fix: {$report->fixUrl($scenario)}</>");
+            }
+
+            if ($this->output->isVerbose() && isset($report->seconds[$scenario])) {
+                $this->line('  '.str_repeat(' ', 28).sprintf(' <fg=gray>took %.2f s</>', $report->seconds[$scenario]));
             }
         }
 

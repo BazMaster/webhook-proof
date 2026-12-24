@@ -9,6 +9,7 @@ use Illuminate\Contracts\Config\Repository;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Database\Connection;
 use Illuminate\Database\DatabaseManager;
+use InvalidArgumentException;
 use PDO;
 use PHPUnit\Framework\Assert;
 use WebhookProof\Adapters\RouteFinder;
@@ -66,6 +67,8 @@ final class Proof
 
     /** @var list<string> */
     private array $skipped = [];
+
+    private ?string $only = null;
 
     private bool $strict = false;
 
@@ -178,6 +181,22 @@ final class Proof
     }
 
     /**
+     * Runs one scenario and skips the others. Useful while you fix one problem.
+     */
+    public function only(string $scenario): self
+    {
+        $names = array_map(fn (Scenario $known): string => $known->name(), $this->scenarios());
+
+        if (! in_array($scenario, $names, true)) {
+            throw new InvalidArgumentException("There is no scenario named \"{$scenario}\". Known scenarios: \"".implode('", "', $names).'".');
+        }
+
+        $this->only = $scenario;
+
+        return $this;
+    }
+
+    /**
      * Treats "check this" as a failure.
      */
     public function strict(bool $strict = true): self
@@ -284,7 +303,7 @@ final class Proof
                 $this->number('race_wait_milliseconds', 2000),
             );
 
-            $results = $this->runScenarios($lab, $onScenario);
+            [$results, $seconds] = $this->runScenarios($lab, $onScenario);
             $foreignWrites = array_unique([...$foreignWrites, ...$lab->foreignWrites()]);
             $uncomparable = $lab->uncomparable();
 
@@ -298,7 +317,7 @@ final class Proof
                 );
             }
 
-            return new Report("{$this->type} → {$path}", $results, $uncomparable['others']);
+            return new Report("{$this->type} → {$path}", $results, $uncomparable['others'], $seconds);
         } finally {
             $cleanup->run();
         }
@@ -323,16 +342,17 @@ final class Proof
 
     /**
      * @param  (Closure(string): void)|null  $onScenario
-     * @return array<string, Result>
+     * @return array{array<string, Result>, array<string, float>} results and seconds, by scenario name
      */
     private function runScenarios(Lab $lab, ?Closure $onScenario): array
     {
         $results = [];
+        $seconds = [];
 
         foreach ($this->scenarios() as $scenario) {
             $name = $scenario->name();
 
-            if (in_array($name, $this->skipped, true)) {
+            if (in_array($name, $this->skipped, true) || ($this->only !== null && $name !== $this->only)) {
                 $results[$name] = Result::notNeeded('skipped at your request');
 
                 continue;
@@ -342,10 +362,18 @@ final class Proof
                 $onScenario($name);
             }
 
+            // Not the clock of Laravel, because it is moved during a check.
+            $start = hrtime(true);
             $results[$name] = $scenario->run($lab);
+            $seconds[$name] = (hrtime(true) - $start) / 1e9;
         }
 
-        return $results;
+        // The one chosen scenario may have nothing to do. That is not a pass.
+        if ($this->only !== null && $results[$this->only]->status === Status::NotNeeded) {
+            throw new CannotProve("No scenario was checked. \"{$this->only}\": {$results[$this->only]->messages[0]}.");
+        }
+
+        return [$results, $seconds];
     }
 
     /**

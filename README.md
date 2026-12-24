@@ -127,8 +127,54 @@ Useful methods:
 | `stripeAnswers(['GET /v1/subscriptions/sub_1' => [...]])` | Answers for a handler that calls the Stripe API. A repeated `POST` without the same idempotency key is reported |
 | `ignoreTables('audit_*')`, `ignoreColumns('users.last_seen')` | Things that do not matter |
 | `strict()` | Treat "check this" as a failure |
+| `only('out of order')` | Run one scenario |
 
-Options of the command: `--event`, `--url`, `--without-concurrency`, `--strict`. Settings: `config/webhook-proof.php`.
+Options of the command:
+
+| Option | Purpose |
+|---|---|
+| `--only="out of order"` | Run one scenario while you fix it. The names are in the table above |
+| `-v` | Show the running scenario and how long each one took |
+| `--json` | Print the result as JSON |
+| `--strict` | Treat "check this" as a failure |
+| `--without-concurrency` | Skip the scenario that needs MySQL or PostgreSQL |
+| `--event=charge.refunded` | The Stripe event, if you have no definition |
+| `--url=/stripe/webhook` | The route, if it cannot be guessed |
+
+Settings: `config/webhook-proof.php`.
+
+## JSON for CI
+
+`php artisan webhook:proof stripe --json` prints one JSON object and nothing else. The exit codes are the same.
+
+```json
+{
+    "version": 1,
+    "check": "stripe",
+    "title": "invoice.paid → /stripe/webhook",
+    "outcome": "failed",
+    "strict": false,
+    "error": null,
+    "results": [
+        {
+            "name": "duplicate delivery",
+            "status": "fail",
+            "messages": ["credits: 1 expected, 2 created"],
+            "how_to_fix": "https://github.com/BazMaster/webhook-proof/blob/main/docs/fixes.md#duplicate-delivery",
+            "seconds": 0.041
+        }
+    ],
+    "not_compared": []
+}
+```
+
+- `outcome`: `passed` (exit code 0), `failed` (1) or `not_proven` (2).
+- `status`: `pass`, `fail`, `check`, `not_needed` or `not_checked`.
+- `error`: why the check could not be done. Then `title` is `null` and `results` is empty.
+- `results`: the five scenarios, and sometimes `other databases` or `changing numbers`. `seconds` and `how_to_fix` can be `null`.
+- `not_compared`: columns with a new value every time.
+
+All keys are always there. New keys may be added; `version` changes if a key is renamed, removed or gets another meaning. The texts in `messages` and `error` may change at any time, so do not compare them. If the process is stopped in the middle, for example by `exit()` in a handler, there is no JSON and the exit code is not 0.
 
 ## Is it safe to run?
 
