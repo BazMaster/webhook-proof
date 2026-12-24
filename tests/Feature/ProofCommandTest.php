@@ -120,7 +120,9 @@ final class ProofCommandTest extends TestCase
 
     public function test_json_describes_the_whole_result(): void
     {
+        $start = microtime(true);
         [$code, $json] = $this->callForJson(['name' => 'broken', '--without-concurrency' => true, '-v' => true]);
+        $wholeTime = microtime(true) - $start;
 
         $this->assertSame(1, $code);
         $this->assertSame(['version', 'check', 'title', 'outcome', 'strict', 'error', 'results', 'not_compared'], array_keys($json));
@@ -141,6 +143,7 @@ final class ProofCommandTest extends TestCase
         // This scenario waits a little more than one second to learn its expected result.
         $this->assertGreaterThan(1.1, $outOfOrder['seconds']);
         $this->assertLessThan($outOfOrder['seconds'], $duplicate['seconds']);
+        $this->assertLessThan($wholeTime, array_sum(array_column($json['results'], 'seconds')));
         unset($outOfOrder['seconds']);
         $this->assertSame([
             'name' => 'out of order',
