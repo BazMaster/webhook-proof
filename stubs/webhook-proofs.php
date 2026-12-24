@@ -16,7 +16,7 @@ use WebhookProof\WebhookProof;
 WebhookProof::define('stripe', fn () => WebhookProof::stripe('invoice.paid')
     ->given(function (): array {
         // $user = User::factory()->create(['stripe_id' => 'cus_proof']);
-        // Order::factory()->for($user)->create(['stripe_invoice' => 'in_proof']);
+        // Order::factory()->for($user)->create(['stripe_invoice' => 'in_proof', 'stripe_payment_intent' => 'pi_proof']);
 
         return [
             // Fields of the invoice in the event. These replace the built-in example.
@@ -25,5 +25,6 @@ WebhookProof::define('stripe', fn () => WebhookProof::stripe('invoice.paid')
         ];
     })
     // ->at('/stripe/webhook')
+    // Every event must find its row, or there is nothing to compare.
     // ->followedBy('charge.refunded', ['payment_intent' => 'pi_proof'])
 );
