@@ -1,0 +1,13 @@
+name: Idea
+description: A scenario, an event or an option that is missing
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem do you have?
+    validations: { required: true }
+  - type: textarea
+    id: idea
+    attributes:
+      label: What could help?
