@@ -11,7 +11,8 @@ use Throwable;
  * Restores the database even if the check is stopped in the middle.
  *
  * After exit() or a fatal error no "finally" block runs, but shutdown
- * functions do. Ctrl+C and a normal "kill" are turned into exit() here.
+ * functions and destructors do. The destructor is for PHPUnit: its own shutdown
+ * function ends PHP before the next one can run. Ctrl+C and a normal "kill" are turned into exit() here.
  * Laravel's own trap() is not used, because it is off in the "testing"
  * environment.
  */
@@ -41,7 +42,7 @@ final class Cleanup
 
             foreach ([SIGINT, SIGTERM] as $signal) {
                 $this->oldSignalHandlers[$signal] = pcntl_signal_get_handler($signal);
-                pcntl_signal($signal, fn () => exit(self::NOT_PROVEN));
+                pcntl_signal($signal, $this->stop(...));
             }
         }
     }
@@ -73,7 +74,26 @@ final class Cleanup
         }
     }
 
+    public function __destruct()
+    {
+        $this->restoreAfterStop();
+    }
+
     private function afterUnexpectedEnd(): void
+    {
+        if ($this->work !== null) {
+            $this->stop();
+        }
+    }
+
+    private function stop(): never
+    {
+        $this->restoreAfterStop();
+
+        exit(self::NOT_PROVEN);
+    }
+
+    private function restoreAfterStop(): void
     {
         if ($this->work === null) {
             return;
@@ -91,7 +111,5 @@ final class Cleanup
         } catch (Throwable $exception) {
             fwrite(STDERR, $exception->getMessage()."\n");
         }
-
-        exit(self::NOT_PROVEN);
     }
 }

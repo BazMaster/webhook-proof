@@ -28,6 +28,9 @@ final class QueryWatcher
     /** @var WeakMap<Connection, string> the state in which a connection was accepted */
     private WeakMap $accepted;
 
+    /** @var WeakMap<Connection, string> connections that lead to a refused server, with the reason */
+    private WeakMap $refused;
+
     private bool $checking = false;
 
     private bool $delivering = false;
@@ -56,6 +59,7 @@ final class QueryWatcher
     {
         $this->watched = new WeakMap;
         $this->accepted = new WeakMap;
+        $this->refused = new WeakMap;
     }
 
     public function beginCheck(Connection $main): void
@@ -96,6 +100,20 @@ final class QueryWatcher
                 $this->beforeQuery($query, $connection);
             }
         });
+    }
+
+    /**
+     * The settings are checked now, because the handler may change them back before the first query.
+     */
+    public function connectionEstablished(Connection $connection): void
+    {
+        if (! $this->checking) {
+            return;
+        }
+
+        $this->watch($connection);
+        unset($this->refused[$connection], $this->accepted[$connection]);
+        $this->refuseUnsafe($connection);
     }
 
     public function isWatched(Connection $connection): bool
@@ -177,6 +195,10 @@ final class QueryWatcher
      */
     private function refuseUnsafe(Connection $connection): void
     {
+        if (isset($this->refused[$connection])) {
+            throw new UnsafeEnvironment($this->refused[$connection]);
+        }
+
         $state = $this->guard->fingerprint($connection);
 
         if (($this->accepted[$connection] ?? null) === $state) {
@@ -187,6 +209,7 @@ final class QueryWatcher
             $this->guard->checkDatabase($connection);
             $this->accepted[$connection] = $state;
         } catch (UnsafeEnvironment $exception) {
+            $this->refused[$connection] = $exception->getMessage();
             $this->refusal ??= $exception->getMessage();
 
             throw $exception;

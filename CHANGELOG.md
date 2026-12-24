@@ -4,7 +4,7 @@ All notable changes are listed here. The format is based on [Keep a Changelog](h
 
 ## [Unreleased]
 
-## [0.1.0] - 2026-12-23
+## [0.1.0] - 2026-12-24
 
 First prototype.
 

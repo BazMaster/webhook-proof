@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
 use Workbench\App\Http\RememberingHandler;
+use Workbench\App\Jobs\ChargeWalletJob;
 use Workbench\App\Jobs\PayJob;
 use Workbench\App\Models\Account;
 use Workbench\App\Models\Order;
@@ -172,7 +173,16 @@ $handlers = [
     'wrong-job-split' => function (): void {
         PayJob::dispatch(false, true);
     },
+    'wrong-job-debit' => function (): void {
+        ChargeWalletJob::dispatch(false);
+    },
 
+    // The event is remembered first and the job does the rest. The queue tries a failed job again.
+    'correct-job-debit' => function (Request $r): void {
+        if (DB::table('inbox')->insertOrIgnore(['event_id' => $r->json('id'), 'done_at' => now()]) === 1) {
+            ChargeWalletJob::dispatch(true);
+        }
+    },
     'correct-short-cache-lock' => fn () => Cache::lock('in_proof', 5)->block(30, function (): void {
         DB::transaction(function (): void {
             if (DB::table('orders')->value('status') === 'paid') {

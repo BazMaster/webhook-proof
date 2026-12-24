@@ -45,6 +45,7 @@ final readonly class Courier
 
         $terminatingCallbacks = $this->terminatingCallbacks();
         $this->app->forgetScopedInstances();
+        $this->sandbox->forgetSession();
         $this->sandbox->takeStripeWrites();
         $this->sandbox->takeBlockedCalls();
         $this->watcher->startDelivery($failBeforeWrite, $meetingPoint);
@@ -163,7 +164,7 @@ final readonly class Courier
 
     private function describe(Throwable $error): string
     {
-        $message = trim((string) strtok($error->getMessage(), "\n"));
+        $message = rtrim(trim((string) strtok($error->getMessage(), "\n")), '.');
 
         return class_basename($error).($message === '' ? '' : ": {$message}");
     }

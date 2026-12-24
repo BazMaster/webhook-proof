@@ -76,13 +76,58 @@ final class Database
 
             // Replacing a row takes two passes: delete, then insert.
             if (++$passesWithoutProgress > 4) {
+                $this->bringBackMissingRows($target);
+
                 throw new CannotProve(
-                    'Webhook Proof could not restore the database, so it now contains rows from the check. '
-                    .'Recreate it, for example with "php artisan migrate:fresh". '
+                    'Webhook Proof could not fully restore these tables: '.implode(', ', $this->differentTables($target)).'. '
+                    .'Recreate the database, for example with "php artisan migrate:fresh". '
                     .($error?->getMessage() ?? '')
                 );
             }
         }
+    }
+
+    /**
+     * A replaced row is deleted first, and that can delete rows of other tables.
+     * No row of the user may be lost, even if a trigger changes a value in it.
+     */
+    private function bringBackMissingRows(Snapshot $target): void
+    {
+        $before = PHP_INT_MAX;
+
+        while (true) {
+            $current = $this->readAll(null);
+            $missing = [];
+
+            foreach ($this->tables() as $table) {
+                foreach (array_diff_key($target->rows($table->name), $current->rows($table->name)) as $row) {
+                    $missing[] = [$table, $row];
+                }
+            }
+
+            if ($missing === [] || count($missing) >= $before) {
+                return;
+            }
+
+            $before = count($missing);
+
+            foreach ($missing as [$table, $row]) {
+                $this->attempt(fn () => $this->insert($table, $row));
+            }
+        }
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function differentTables(Snapshot $target): array
+    {
+        $current = $this->readAll(null);
+
+        return array_values(array_filter(
+            array_keys($target->tables),
+            fn (string $table): bool => $current->rows($table) != $target->rows($table),
+        ));
     }
 
     private function restoreTable(Table $table, Snapshot $current, Snapshot $target, bool $replaceRows): ?QueryException

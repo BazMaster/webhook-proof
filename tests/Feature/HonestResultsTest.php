@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace WebhookProof\Tests\Feature;
 
 use Illuminate\Http\Request;
+use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use PHPUnit\Framework\AssertionFailedError;
@@ -160,5 +162,37 @@ final class HonestResultsTest extends TestCase
         });
 
         $this->assertSame(Status::Check, $this->resultOf($proof, 'duplicate delivery')->status);
+    }
+
+    public function test_every_request_starts_with_a_new_session(): void
+    {
+        // The default of a new Laravel application. This database has no such table.
+        config(['session.driver' => 'database']);
+        Route::post('/test/session', function (): void {
+            if (! session()->has('done')) {
+                session(['done' => true]);
+                DB::table('accounts')->increment('balance', 2000);
+            }
+        })->middleware(StartSession::class);
+
+        $report = $this->check('/test/session')->withoutConcurrency()->run();
+
+        $this->assertSame(Status::Fail, $report->results['duplicate delivery']->status, $report->toText());
+        $this->assertSame('database', config('session.driver'));
+    }
+
+    public function test_an_ignored_table_may_get_a_different_number_of_rows(): void
+    {
+        $requests = 0;
+
+        $this->checkHandler(function () use (&$requests): void {
+            $requests++;
+
+            foreach (range(1, $requests) as $_) {
+                DB::table('webhook_calls')->insert(['name' => 'log', 'url' => '/']);
+            }
+
+            DB::table('orders')->update(['status' => 'paid']);
+        })->ignoreTables('webhook_calls')->assertSafe();
     }
 }

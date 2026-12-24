@@ -43,7 +43,7 @@ The expected result is the state after all events in their normal order. The ord
 
 The handler is stopped before its first write, the event is delivered again until it is accepted (at most three times), and the result is compared. Then the same before the second write, and so on. Open transactions are rolled back, as a database does when a connection is lost.
 
-If the stop happens inside a queued job, missing work is "check this", because a real queue may try the job again. Work that was done twice is a failure.
+If the stop happens inside a queued job, missing work is "check this", because a real queue may try the job again. Work that was done twice is a failure. A number counts as "done twice" if it moved further from its first value than expected.
 
 If the handler answers 2xx although it was stopped, there is no second delivery, because a real sender would not make one.
 
