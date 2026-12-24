@@ -7,7 +7,6 @@
 - Stop a process for real (kill it) in addition to the exception.
 - Report an event in "out of order" that finds no row and changes nothing.
 - Forget a signed-in user between two deliveries, and put the session of the user's own test back after a check.
-- Output as JSON for CI.
 - Concurrent delivery of *different* events, such as `paid` and `refunded` at once.
 
 ## 1.0

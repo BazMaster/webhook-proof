@@ -37,3 +37,15 @@ WebhookProof::define('plain', fn (): Proof => WebhookProof::route(
 }));
 
 WebhookProof::define('exit', fn (): Proof => WebhookProof::stripe('invoice.paid')->at('/collection/wrong-exit')->given($order));
+
+WebhookProof::define('noisy', fn (): Proof => WebhookProof::stripe('invoice.paid')->at('/correct/webhook')->given(function () use ($order): array {
+    echo 'echo in given()';
+    dump('dump in given()');
+
+    return $order();
+}));
+
+WebhookProof::define('exit-early', function (): never {
+    echo 'echo before exit';
+    exit;
+});

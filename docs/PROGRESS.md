@@ -10,10 +10,12 @@
 
 - v0.1.0 is released (2026-12-24). It was installed from GitHub with `^0.1` in a new Laravel application by following the README: the check failed for a naive handler and passed for a corrected one, and no rows were left.
 
+- v0.1.1: `--only` runs one scenario, `-v` shows the time of each scenario, `--json` prints the result for CI (`docs/decisions/0006-json-output.md`). The tests pass on MySQL, PostgreSQL and SQLite, and the tests of each feature were seen to fail when it was removed. The command was also run by hand against the broken and the correct handler. An independent review was done and its findings were fixed.
+
 ## In progress
 
 Nothing.
 
 ## Next
 
-Collect feedback from the first users, then choose the tasks of 0.2 in `docs/ROADMAP.md`.
+Collect feedback from the first users, then choose the next tasks of 0.2 in `docs/ROADMAP.md`.

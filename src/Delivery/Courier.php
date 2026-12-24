@@ -50,7 +50,10 @@ final readonly class Courier
         $this->sandbox->takeBlockedCalls();
         $this->watcher->startDelivery($failBeforeWrite, $meetingPoint);
         $httpRequest = $this->httpRequest($request);
-        ob_start();
+        $bufferLevel = ob_get_level();
+
+        // The function drops the text also when the handler itself closes the buffer.
+        ob_start(fn (): string => '');
 
         try {
             $kernel = $this->app->make(Kernel::class);
@@ -64,7 +67,10 @@ final readonly class Courier
             $status = $status === 0 ? 500 : $status;
             $error = $exception;
         } finally {
-            ob_end_clean();
+            while (ob_get_level() > $bufferLevel) {
+                ob_end_clean();
+            }
+
             $this->watcher->stopDelivery();
             $meetingPoint?->finish();
             $this->setTerminatingCallbacks($terminatingCallbacks);

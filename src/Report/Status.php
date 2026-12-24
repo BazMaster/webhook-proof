@@ -17,6 +17,9 @@ enum Status: string
     /** The scenario has no meaning for this handler. */
     case NotNeeded = 'not needed';
 
+    /** The user chose not to run the scenario. */
+    case Skipped = 'skipped';
+
     /** The scenario should have run, but could not. */
     case NotChecked = 'not checked';
 
@@ -26,7 +29,7 @@ enum Status: string
             self::Pass => '✓',
             self::Fail => '✗',
             self::Check => '?',
-            self::NotNeeded, self::NotChecked => '-',
+            self::NotNeeded, self::Skipped, self::NotChecked => '-',
         };
     }
 
@@ -36,7 +39,7 @@ enum Status: string
             self::Pass => 'green',
             self::Fail => 'red',
             self::Check, self::NotChecked => 'yellow',
-            self::NotNeeded => 'gray',
+            self::NotNeeded, self::Skipped => 'gray',
         };
     }
 }
