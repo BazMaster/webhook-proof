@@ -1,0 +1,52 @@
+# Development environment. Nothing is published on the host: no ports are needed.
+name: webhook-proof
+
+services:
+  php:
+    build:
+      context: docker
+      args:
+        PHP_VERSION: ${PHP_VERSION:-8.3}
+    image: webhook-proof-php:${PHP_VERSION:-8.3}
+    command: sleep infinity
+    init: true
+    environment:
+      DB_CONNECTION: mysql
+      DB_HOST: mysql
+      DB_DATABASE: webhook_proof_test
+      DB_USERNAME: root
+      DB_PASSWORD: secret
+    volumes:
+      - .:/app
+      - vendor:/app/vendor
+      - composer-cache:/composer-cache
+    depends_on:
+      mysql: { condition: service_healthy }
+      pgsql: { condition: service_healthy }
+
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: webhook_proof_test
+      MYSQL_ROOT_PASSWORD: secret
+    healthcheck:
+      test: ["CMD", "mysql", "-h127.0.0.1", "-uroot", "-psecret", "-e", "SELECT 1"]
+      interval: 3s
+      retries: 40
+    tmpfs: /var/lib/mysql
+
+  pgsql:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: webhook_proof_test
+      POSTGRES_USER: root
+      POSTGRES_PASSWORD: secret
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "root", "-d", "webhook_proof_test"]
+      interval: 3s
+      retries: 40
+    tmpfs: /var/lib/postgresql/data
+
+volumes:
+  vendor:
+  composer-cache:

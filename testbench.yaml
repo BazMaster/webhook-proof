@@ -1,0 +1,19 @@
+laravel: '@testbench'
+
+providers:
+  - WebhookProof\WebhookProofServiceProvider
+  - Laravel\Cashier\CashierServiceProvider
+  - Spatie\WebhookClient\WebhookClientServiceProvider
+  - Workbench\App\Providers\WorkbenchServiceProvider
+
+migrations:
+  - workbench/database/migrations
+
+workbench:
+  install: false
+  discovers:
+    web: false
+    api: false
+    commands: false
+    components: false
+    views: false

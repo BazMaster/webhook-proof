@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security problem
+    url: https://github.com/BazMaster/webhook-proof/security/advisories/new
+    about: Please do not use a public issue for this.
