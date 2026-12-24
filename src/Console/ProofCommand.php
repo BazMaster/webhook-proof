@@ -218,7 +218,7 @@ final class ProofCommand extends Command
     {
         return match (true) {
             $report->has(Status::Fail) => '<fg=red>Not safe.</> Fix the failed scenarios and run the check again.',
-            $report->has(Status::NotChecked) && $report->has(Status::Skipped) => '<fg=yellow>Not proven.</> The chosen scenario could not run.',
+            $report->has(Status::NotChecked) && $report->has(Status::Skipped) => '<fg=yellow>Not proven.</> One scenario could not run.',
             $report->has(Status::NotChecked) => '<fg=yellow>Not proven.</> One scenario could not run. Use --without-concurrency to accept that.',
             $report->has(Status::Check) => '<fg=yellow>No certain errors.</> Look at the lines marked with "?".',
             default => '<fg=green>No problems found.</> This does not prove that the handler is free of errors.',

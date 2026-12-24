@@ -174,7 +174,7 @@ Settings: `config/webhook-proof.php`.
 - `results`: the five scenarios, and sometimes `other databases` or `changing numbers`. `seconds` and `how_to_fix` can be `null`.
 - `not_compared`: columns with a new value every time.
 
-All keys are always there. New keys, statuses and result names may be added; `version` changes if a key is renamed, removed or gets another meaning. The texts in `messages` and `error` may change at any time, so do not compare them. Text from `echo` and `dump()` in your code is dropped, but text written directly to `STDOUT` is not. If the process is stopped in the middle, for example by `exit()` in a handler, there is no JSON and the exit code is not 0.
+All keys are always there. New keys, statuses and result names may be added; `version` changes if a key is renamed, removed or gets another meaning. The texts in `messages` and `error` may change at any time, so do not compare them. Text from `echo` and `dump()` in your code is dropped, but not text written directly to `STDOUT` or printed after your code closed all output buffers. If the process is stopped in the middle, for example by `exit()` in a handler, there is no JSON and the exit code is not 0.
 
 ## Is it safe to run?
 

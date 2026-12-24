@@ -438,7 +438,7 @@ final class Proof
 
     private function explain(Report $report): string
     {
-        $advice = $report->has(Status::NotChecked)
+        $advice = $report->has(Status::NotChecked) && ! $report->has(Status::Skipped)
             ? "\n\nOne scenario could not run, so this is not a pass. If you accept that, add ->withoutConcurrency()."
             : '';
 
