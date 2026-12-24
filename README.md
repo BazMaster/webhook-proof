@@ -62,6 +62,8 @@ The names of models and columns are examples; use your own. `given()` returns th
 
 All rows are put back after the check.
 
+Tried it? [Tell me what happened](https://github.com/BazMaster/webhook-proof/issues/9). One line is enough, also if you stopped at the first step.
+
 ## In a test
 
 ```php
