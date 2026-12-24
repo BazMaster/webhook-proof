@@ -33,7 +33,6 @@ Payment services may send the same event twice, at the same moment, or in the wr
 You need PHP 8.3+, Laravel 12 or 13, and a local MySQL or PostgreSQL database.
 
 ```bash
-composer config repositories.webhook-proof vcs https://github.com/BazMaster/webhook-proof
 composer require --dev bazmaster/webhook-proof:^0.1
 php artisan vendor:publish --tag=webhook-proof
 # Describe your event in tests/webhook-proofs.php (see below), then:
